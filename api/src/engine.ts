@@ -1,25 +1,18 @@
 import { existsSync } from 'node:fs'
-import type { MenuItem, Rules } from './store'
+import type {
+  GuestProfile,
+  RecommendInput,
+  RecommendResult,
+  Stage,
+} from '../../shared/types'
 
-export interface Selection {
-  profile: {
-    budget: number
-    tastes: string[]
-    allergies: string[]
-    restrictions: string[]
-    adult: boolean
-    optOut: boolean
-  }
-  stage: 'before_order' | 'after_main' | 'before_dessert'
+export type Selection = {
+  profile: GuestProfile
+  stage: Stage
   selectedMainId?: string
 }
 
-export type Recommend = (input: Selection & { menu: MenuItem[], rules: Rules }) => {
-  items: { id: string, reasons: string[], score: number }[]
-  excluded: { id: string, reason: string }[]
-  noMatch: boolean
-  noMatchReason?: string
-}
+export type Recommend = (input: RecommendInput) => RecommendResult
 
 const moduleUrl = new URL('../../shared/recommend.ts', import.meta.url)
 export async function loadEngine(): Promise<Recommend | undefined> {

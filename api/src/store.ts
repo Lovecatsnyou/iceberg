@@ -1,24 +1,7 @@
 import { readFileSync } from 'node:fs'
+import type { MenuItem, Rules } from '../../shared/types'
 
-// Transport contract for standalone builds before shared/types.ts is delivered.
-export interface MenuItem {
-  id: string
-  name: string
-  category: 'snack' | 'main' | 'side' | 'dessert' | 'drink' | 'wine'
-  price: number
-  ingredients: string[]
-  allergens: string[]
-  allergensVerified: boolean
-  tasteTags: string[]
-  pairingTags: string[]
-  alcohol: boolean
-  available: boolean
-}
-
-export interface Rules {
-  maxRecommendations: 1 | 2 | 3
-  allowAlcohol: boolean
-}
+export type { MenuItem, Rules }
 
 export function createStore(
   items: MenuItem[] = JSON.parse(readFileSync(
