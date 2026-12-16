@@ -1,0 +1,6 @@
+{
+  "name":"restaurant-api","private":true,"type":"module","engines":{"node":">=20"},
+  "scripts":{"dev":"tsx watch src/server.ts","start":"tsx src/server.ts","typecheck":"tsc --noEmit","test":"vitest run","smoke":"tsx scripts/smoke.mjs"},
+  "dependencies":{"fastify":"^5","@fastify/cors":"^11","qrcode":"^1.5.4","tsx":"^4"},
+  "devDependencies":{"typescript":"^5.9","@types/node":"^22","@types/qrcode":"^1","vitest":"^3.2.6","jsqr":"^1","pngjs":"^7","@types/pngjs":"^6"}
+}

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "steak-ribeye",
+    "name": "Рибай",
+    "category": "main",
+    "price": 750,
+    "ingredients": [
+      "говядина"
+    ],
+    "allergens": [],
+    "allergensVerified": true,
+    "tasteTags": [],
+    "pairingTags": [],
+    "alcohol": false,
+    "available": true
+  },
+  {
+    "id": "potato",
+    "name": "Картофель",
+    "category": "side",
+    "price": 120,
+    "ingredients": [
+      "картофель"
+    ],
+    "allergens": [],
+    "allergensVerified": true,
+    "tasteTags": [],
+    "pairingTags": [],
+    "alcohol": false,
+    "available": true
+  },
+  {
+    "id": "water",
+    "name": "Вода",
+    "category": "drink",
+    "price": 70,
+    "ingredients": [
+      "вода"
+    ],
+    "allergens": [],
+    "allergensVerified": true,
+    "tasteTags": [],
+    "pairingTags": [],
+    "alcohol": false,
+    "available": true
+  }
+]
