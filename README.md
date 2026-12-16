@@ -13,7 +13,8 @@ shared/          типы и recommend() + 26 тестов правил
 data/            учебное меню, 34 позиции
 api/             Fastify API, 7 тестов, smoke-проверки
 web/             Vite + React: страница гостя и админка
-docs/            integration.md и rules.md
+docs/            integration.md, rules.md, test-cases.md, demo-script.md
+slides/          презентация на 7 слайдов (pptx + pdf)
 ```
 
 ## Проверка правил
@@ -63,4 +64,9 @@ npm run smoke
 ```
 
 Подробности контракта и эндпоинтов — в [docs/integration.md](docs/integration.md),
-правила подбора — в [docs/rules.md](docs/rules.md).
+правила подбора — в [docs/rules.md](docs/rules.md), тестовые сценарии — в
+[docs/test-cases.md](docs/test-cases.md), сценарий защиты — в
+[docs/demo-script.md](docs/demo-script.md).
+
+Презентация: [slides/presentation.pptx](slides/presentation.pptx) и
+[slides/presentation.pdf](slides/presentation.pdf).
