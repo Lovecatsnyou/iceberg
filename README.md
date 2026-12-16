@@ -12,6 +12,7 @@
 shared/          типы и recommend() + 26 тестов правил
 data/            учебное меню, 34 позиции
 api/             Fastify API, 7 тестов, smoke-проверки
+web/             Vite + React: страница гостя и админка
 docs/            integration.md и rules.md
 ```
 
@@ -37,6 +38,20 @@ npm run dev
 
 По умолчанию API читает `../data/menu.json`, а подбор выполняет `../shared/recommend.ts`.
 Сервер слушает `0.0.0.0:3001`; проверка — `http://localhost:3001/api/health`.
+
+## Запуск фронтенда
+
+Во втором терминале:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Открыть `http://localhost:5173/g/12` (гость) и `http://localhost:5173/admin` (админка).
+Vite проксирует `/api` на `http://localhost:3001`; для проверки на телефоне
+запускайте с `server.host: '0.0.0.0'` и задайте API `GUEST_BASE_URL` с IP ноутбука.
 
 Тесты и smoke-проверки API:
 

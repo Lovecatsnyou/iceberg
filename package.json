@@ -10,7 +10,10 @@
     "api:typecheck": "npm --prefix api run typecheck",
     "api:test": "npm --prefix api test",
     "api:smoke": "npm --prefix api run smoke",
-    "api:dev": "npm --prefix api run dev"
+    "api:dev": "npm --prefix api run dev",
+    "web:dev": "npm --prefix web run dev",
+    "web:typecheck": "npm --prefix web run typecheck",
+    "web:build": "npm --prefix web run build"
   },
   "devDependencies": {
     "@types/node": "^22",
