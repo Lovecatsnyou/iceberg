@@ -13,6 +13,7 @@ type Result = {
   visit: Visit
   items?: ScoredItem[]
   menuIds?: string[]
+  menuTime?: string
   message?: string
   version: number
 }
@@ -55,7 +56,11 @@ export default function Guest() {
   }
   useEffect(() => {
     let alive = true
+    let pending = false
     async function sync() {
+      if (pending || document.hidden || !alive) return
+      pending = true
+      clearTimeout(timer)
       try {
         let v: Visit
         if (!token()) {
@@ -72,12 +77,13 @@ export default function Guest() {
           setError('')
           return
         }
-        const data = await api<{ items: MenuItem[]; version: number }>('menu')
+        const data = await api<{ items: MenuItem[]; version: number; updatedAt: string }>('menu')
         if (!alive) return
         setMenu(data.items)
         if (
           screen === 'browse' &&
-          (!result || result.version !== data.version || result.visit.revision !== v.revision)
+          (!result || result.version !== data.version || result.menuTime !== data.updatedAt ||
+            result.visit.revision !== v.revision)
         ) {
           const next = await api<Result>('visit', token(), {
             profile,
@@ -87,21 +93,26 @@ export default function Guest() {
             revision: v.revision,
           })
           if (alive) {
-            setResult(next)
+            setResult({ ...next, menuTime: data.updatedAt })
             setVisit(next.visit)
           }
         }
       } catch (e) {
         if (alive) network((e as Error).message)
       } finally {
+        pending = false
         if (alive) timer = window.setTimeout(sync, 3500)
       }
     }
-    let timer = window.setTimeout(sync, 0)
     if (busy || visit?.finished || ticket?.status === 'done' || ticket?.status === 'rejected')
-      clearTimeout(timer)
+      return
+    let timer = window.setTimeout(sync, 0)
+    window.addEventListener('online', sync)
+    document.addEventListener('visibilitychange', sync)
     return () => {
       alive = false
+      window.removeEventListener('online', sync)
+      document.removeEventListener('visibilitychange', sync)
       clearTimeout(timer)
     }
   }, [ctx, busy, result, visit?.finished, ticket?.status])
