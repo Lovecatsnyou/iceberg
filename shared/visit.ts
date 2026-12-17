@@ -12,7 +12,7 @@ export interface Line {
   name: string
   price: number
   qty: number
-  stage: Stage
+  stage: Stage | 'menu'
 }
 export interface Ticket {
   id: string
@@ -41,6 +41,7 @@ export interface Metrics {
   skipped: number
   confirmed: number
   amount: number
+  manualAmount: number
   popular: [string, number][]
   breakdown: Record<Stage, number[]>
 }

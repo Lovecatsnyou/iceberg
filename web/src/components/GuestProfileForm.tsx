@@ -181,7 +181,7 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
 
       {optOut && (
         <p className="guest-hint">
-          Можно завершить визит без выбора блюд.
+          Выберите блюда из меню самостоятельно. Бюджет и ограничения сохранятся.
         </p>
       )}
 

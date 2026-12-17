@@ -9,7 +9,13 @@ import './Guest.css'
 
 type Screen = 'profile' | 'browse' | 'review'
 type Context = { profile: GuestProfile; screen: Screen; step: number; selectedMainId?: string }
-type Result = { visit: Visit; items?: ScoredItem[]; message?: string; version: number }
+type Result = {
+  visit: Visit
+  items?: ScoredItem[]
+  menuIds?: string[]
+  message?: string
+  version: number
+}
 const initial: Context = {
   profile: { tastes: [], restrictions: [], allergies: [], optOut: false, adult: false, budget: 800 },
   screen: 'profile',
@@ -26,6 +32,7 @@ export default function Guest() {
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
   const [offline, network] = useState('')
+  const [category, filter] = useState('')
   const [busy, setBusy] = useState(false)
   const { step, profile, screen, selectedMainId } = ctx
   const stage = stages[step]
@@ -36,6 +43,7 @@ export default function Guest() {
     const next = { ...ctx, ...update }
     sessionStorage.setItem(key + '!', JSON.stringify(next))
     setCtx(next)
+    if (update.profile) filter('')
     setResult(undefined)
     setError('')
     window.scrollTo(0, 0)
@@ -125,6 +133,9 @@ export default function Guest() {
     }
   }
   const lines = visit?.lines || []
+  const catalog = menu.filter(
+    (i) => result?.menuIds?.includes(i.id) && (!category || i.category === category),
+  )
   const sum = money(total(lines))
   const review = screen === 'review' || closed
   const main = menu.find((i) => i.id === selectedMainId)
@@ -209,16 +220,14 @@ export default function Guest() {
                   {ticket.reason}
                 </div>
               ) : (
-                <button onClick={() => go({ screen: profile.optOut ? 'profile' : 'browse' })}>
-                  ← Вернуться
-                </button>
+                <button onClick={() => go({ screen: 'browse' })}>← Вернуться</button>
               )}
               {(visit.main || main) && <p>Основное блюдо · {visit.main || main?.name}</p>}
               {lines.map(row)}
               {lines.length ? (
                 <>
                   <h2 className="spread">
-                    Дополнения <span>{sum}</span>
+                    Итого <span>{sum}</span>
                   </h2>
                   {!ticket && (
                     <button className="primary" onClick={() => change('send')}>
@@ -247,9 +256,69 @@ export default function Guest() {
               </div>
               <GuestProfileForm
                 initialProfile={profile}
-                onSubmit={(p) => go({ profile: p, screen: p.optOut ? 'review' : 'browse' })}
+                onSubmit={(p) => go({ profile: p, screen: 'browse' })}
               />
             </div>
+          ) : profile.optOut ? (
+            <section className="manual">
+              <div className="spread">
+                <h1>Меню</h1>
+                <button onClick={() => go({ profile: { ...profile, optOut: false } })}>
+                  Включить советы
+                </button>
+              </div>
+              <p>До {money(profile.budget)} за позицию · Советы отключены</p>
+              <select aria-label="Раздел меню" value={category} onChange={(e) => filter(e.target.value)}>
+                <option value="">Все категории</option>
+                {Object.entries({
+                  main: 'Основные блюда',
+                  snack: 'Закуски',
+                  side: 'Гарниры',
+                  dessert: 'Десерты',
+                  drink: 'Напитки',
+                  wine: 'Вино',
+                }).map(([id, name]) =>
+                  menu.some((i) => i.category === id && result?.menuIds?.includes(i.id)) ||
+                  category === id ? (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ) : null,
+                )}
+              </select>
+              {!result ? (
+                <p>Открываем меню…</p>
+              ) : !catalog.length ? (
+                <p className="notice">{result.message}</p>
+              ) : (
+                catalog.map((i) => {
+                  const chosen = lines.find((l) => l.id === i.id)
+                  return (
+                    <article className="line" key={i.id}>
+                      <Photo id={i.id} />
+                      <div>
+                        <h2>{i.name}</h2>
+                        <strong>{money(i.price)}</strong>
+                        <details>
+                          <summary>Состав</summary>
+                          <p>{i.ingredients.join(', ')}</p>
+                          {!i.allergensVerified && <b>Состав не подтверждён</b>}
+                        </details>
+                      </div>
+                      <div className="offer-controls">
+                        {chosen ? (
+                          quantity(chosen)
+                        ) : (
+                          <button className="primary" onClick={() => change('set', i.id, 1)}>
+                            Добавить
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })
+              )}
+            </section>
           ) : (
             <>
               <nav>
@@ -267,6 +336,12 @@ export default function Guest() {
                 <h1>{labels[stage]}</h1>
                 <button onClick={() => go({ screen: 'profile' })}>Настроить</button>
               </div>
+              <button
+                className="menu-toggle"
+                onClick={() => go({ profile: { ...profile, optOut: true } })}
+              >
+                Меню без советов →
+              </button>
               {step === 1 && (
                 <select
                   aria-label="Основное блюдо"
@@ -347,17 +422,26 @@ export default function Guest() {
                 </button>
                 <button
                   className="previous"
-                  onClick={() => go(step === 0 ? { screen: 'profile' } : { step: step - 1 })}
+                  onClick={() =>
+                    go(profile.optOut || step === 0 ? { screen: 'profile' } : { step: step - 1 })
+                  }
                 >
                   ← Назад
                 </button>
                 <button
                   className="primary"
                   onClick={() =>
-                    go(step === stages.length - 1 ? { screen: 'review' } : { step: step + 1 })
+                    go(
+                      profile.optOut || step === stages.length - 1
+                        ? { screen: 'review' }
+                        : { step: step + 1 },
+                    )
                   }
                 >
-                  {['К основному блюду', 'К десертам', 'Проверить выбор'][step]} →
+                  {profile.optOut
+                    ? 'Проверить выбор'
+                    : ['К основному блюду', 'К десертам', 'Проверить выбор'][step]}{' '}
+                  →
                 </button>
               </div>
             </footer>

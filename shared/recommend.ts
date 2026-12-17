@@ -400,6 +400,30 @@ function scoreRecommendation(
   }
 }
 
+export function profileWarning(profile: GuestProfile) {
+  const knownRestrictions = ['вегетарианское','веганское','без глютена','без лактозы','без алкоголя','vegan','vegetarian','gluten free','lactose free','no alcohol']
+  const knownAllergies = ['орехи','молоко','лактоза','глютен','рыба','морепродукты','сульфиты','кунжут','яйцо']
+  if (profile.restrictions.some(x=>!knownRestrictions.includes(normalize(x))) ||
+      profile.allergies.some(x=>!knownAllergies.includes(normalize(x)))) {
+    return 'Не можем проверить ограничение. Обратитесь к официанту.'
+  }
+
+}
+
+// Shared hard filters for self-service and recommendations, before any ranking.
+export function menuIssue(item: MenuItem, profile: GuestProfile, allowAlcohol: boolean): InternalExclusion | undefined {
+  const {id} = item
+  if (!item.available) return { id, reason: 'нет в наличии (стоп-лист)', code:'unavailable' }
+  if (item.alcohol && !allowAlcohol) return {id,reason:'алкоголь отключён рестораном',code:'alcohol'}
+  if (item.alcohol && !profile.adult) return {id,reason:'алкоголь доступен только совершеннолетним',code:'alcohol'}
+  const allergy = getAllergyIssue(item, profile.allergies)
+  if (allergy) return {id,reason:allergy,code:'allergy'}
+  const restriction = getRestrictionIssue(item, profile.restrictions)
+  if (restriction) return {id,reason:restriction,code:'restriction'}
+  const budget = Number.isFinite(profile.budget) ? Math.max(0, profile.budget) : Number.POSITIVE_INFINITY
+  if (item.price > budget) return {id,reason:`не вписывается в бюджет: ${item.price} ₽ при бюджете ${profile.budget} ₽`,code:'budget'}
+}
+
 export function recommend(input: RecommendInput): RecommendResult {
   const { profile, menu, stage, selectedMainId } = input
 
@@ -407,12 +431,8 @@ export function recommend(input: RecommendInput): RecommendResult {
     return { items: [], excluded: [], noMatch: false }
   }
 
-  const knownRestrictions = ['вегетарианское','веганское','без глютена','без лактозы','без алкоголя','vegan','vegetarian','gluten free','lactose free','no alcohol']
-  const knownAllergies = ['орехи','молоко','лактоза','глютен','рыба','морепродукты','сульфиты','кунжут','яйцо']
-  if (profile.restrictions.some(x=>!knownRestrictions.includes(normalize(x))) ||
-      profile.allergies.some(x=>!knownAllergies.includes(normalize(x)))) {
-    return {items:[], excluded:[], noMatch:true, noMatchReason:'Не можем проверить ограничение. Обратитесь к официанту.'}
-  }
+  const warning = profileWarning(profile)
+  if (warning) return {items:[],excluded:[],noMatch:true,noMatchReason:warning}
 
   const categories = STAGE_CATEGORIES[stage]
   if (!categories) {
@@ -452,12 +472,6 @@ export function recommend(input: RecommendInput): RecommendResult {
   const maxRecommendations = normalizeMaxRecommendations(
     input.rules?.maxRecommendations,
   )
-  const allergies = profile.allergies ?? []
-  const restrictions = profile.restrictions ?? []
-  const budget = Number.isFinite(profile.budget)
-    ? Math.max(0, profile.budget)
-    : Number.POSITIVE_INFINITY
-
   const excluded: InternalExclusion[] = []
   const recommendations: Array<{
     item: MenuItem
@@ -478,60 +492,9 @@ export function recommend(input: RecommendInput): RecommendResult {
       continue
     }
 
-    if (!item.available) {
-      excluded.push({
-        id: item.id,
-        reason: 'нет в наличии (стоп-лист)',
-        code: 'unavailable',
-      })
-      continue
-    }
-
-    if (item.alcohol) {
-      if (!allowAlcohol) {
-        excluded.push({
-          id: item.id,
-          reason: 'алкоголь отключён рестораном',
-          code: 'alcohol',
-        })
-        continue
-      }
-      if (!profile.adult) {
-        excluded.push({
-          id: item.id,
-          reason: 'алкоголь доступен только совершеннолетним',
-          code: 'alcohol',
-        })
-        continue
-      }
-    }
-
-    const allergyIssue = getAllergyIssue(item, allergies)
-    if (allergyIssue) {
-      excluded.push({
-        id: item.id,
-        reason: allergyIssue,
-        code: 'allergy',
-      })
-      continue
-    }
-
-    const restrictionIssue = getRestrictionIssue(item, restrictions)
-    if (restrictionIssue) {
-      excluded.push({
-        id: item.id,
-        reason: restrictionIssue,
-        code: 'restriction',
-      })
-      continue
-    }
-
-    if (item.price > budget) {
-      excluded.push({
-        id: item.id,
-        reason: `не вписывается в бюджет: ${item.price} ₽ при бюджете ${profile.budget} ₽`,
-        code: 'budget',
-      })
+    const issue = menuIssue(item, profile, allowAlcohol)
+    if (issue) {
+      excluded.push(issue)
       continue
     }
 

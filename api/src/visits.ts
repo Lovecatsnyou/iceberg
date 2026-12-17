@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { recommend } from '../../shared/recommend'
+import { recommend, menuIssue, profileWarning } from '../../shared/recommend'
 import type { MenuItem, Rules, Stage, ScoredItem } from '../../shared/types'
 import { total, type Visit, type Ticket, type Status, type Metrics } from '../../shared/visit'
 import type { Selection } from './engine'
@@ -28,6 +28,7 @@ function group(i: MenuItem) {
 function eligible(state: State, a: Selection, id: string, stage: Stage) {
   return recommend({
     ...a,
+    profile: { ...a.profile, optOut: false },
     stage,
     rules: state.rules,
     menu: state.items.filter((i) => i.id === id || i.id === a.selectedMainId),
@@ -177,7 +178,20 @@ export function registerVisits(
         db
           .prepare('INSERT OR IGNORE INTO events VALUES(?,?,?,?,?)')
           .run(key, a.stage, id, kind, Date.now())
+      const warning = profileWarning(a.profile)
+      const allowed = (item: MenuItem) =>
+        !warning && !menuIssue(item, a.profile, state.rules.allowAlcohol)
       if (a.action === 'show') {
+        if (a.profile.optOut) {
+          const menuIds = state.items.filter(allowed).map((item) => item.id)
+          return {
+            visit: v,
+            items: [],
+            menuIds,
+            version: state.version,
+            message: warning || 'Нет доступных позиций. Проверьте бюджет и ограничения.',
+          }
+        }
         const result = suggestions(state, a, v)
         v.batch = { stage: a.stage, ids: result.items.map((i) => i.id), version: state.version }
         write(key, v)
@@ -193,7 +207,11 @@ export function registerVisits(
         if (main && !main.available) return conflict('Основное блюдо в стоп-листе')
         for (const l of v.lines) {
           const item = state.items.find((i) => i.id === l.id)
-          if (!item?.available || item.price !== l.price || !eligible(state, a, l.id, l.stage))
+          if (
+            !item?.available ||
+            item.price !== l.price ||
+            !(l.stage === 'menu' ? allowed(item) : eligible(state, a, l.id, l.stage))
+          )
             return conflict(
               l.name +
                 ' — изменились цена, наличие или условия подбора. Уберите позицию и проверьте выбор.',
@@ -204,6 +222,11 @@ export function registerVisits(
       } else if (a.action === 'set' && line && a.qty !== undefined) {
         if (!a.qty) v.lines = v.lines.filter((l) => l !== line)
         else line.qty = a.qty
+      } else if (a.profile.optOut) {
+        const item = state.items.find((i) => i.id === a.id)
+        if (a.action !== 'set' || line || !a.qty || !item || !allowed(item))
+          return conflict('Позиция недоступна. Проверьте меню и ограничения.')
+        v.lines.push({ id: item.id, name: item.name, price: item.price, qty: a.qty, stage: 'menu' })
       } else {
         const item = state.items.find((i) => i.id === a.id)
         if (
@@ -296,6 +319,7 @@ export function registerVisits(
         skipped: 0,
         confirmed: 0,
         amount: 0,
+        manualAmount: 0,
         popular: [],
         breakdown: { before_order: [0, 0, 0], after_main: [0, 0, 0], before_dessert: [0, 0, 0] },
       }
@@ -320,7 +344,8 @@ export function registerVisits(
       } of orders())
         if (t.acceptedAt && t.acceptedAt >= since) {
           m.confirmed++
-          m.amount += total(t.lines)
+          m.amount += total(t.lines.filter((l) => l.stage !== 'menu'))
+          m.manualAmount += total(t.lines.filter((l) => l.stage === 'menu'))
         }
       return m
     },

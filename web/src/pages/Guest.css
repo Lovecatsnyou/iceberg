@@ -374,3 +374,31 @@ footer {
 .more-space {
   min-height: 44px;
 }
+.menu-toggle {
+  background: var(--light);
+  margin-bottom: 18px;
+}
+.manual .line {
+  display: grid;
+  grid-template-columns: minmax(74px, 26%) minmax(0, 1fr);
+}
+.manual .photo {
+  width: 100%;
+  align-self: start;
+}
+.manual h2 {
+  margin: 0 0 6px;
+}
+.manual details {
+  margin: 0;
+}
+.manual summary {
+  padding: 10px 0;
+}
+.manual .offer-controls {
+  grid-column: 1/-1;
+}
+.manual .offer-controls .primary {
+  height: 46px;
+  padding: 8px;
+}

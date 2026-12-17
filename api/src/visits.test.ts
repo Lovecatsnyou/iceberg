@@ -132,3 +132,37 @@ test('изменение стоп-листа отменяет добавлени
   await act('set', 0, { id, qty: 1 }, 409)
   expect((await call('visit', guest)).lines).toEqual([])
 })
+
+test('заказ из меню без показов и конверсии рекомендаций', async () => {
+  guest = (await call('visits', '', { table: '5' })).token
+  const manual = { ...profile, optOut: true }
+  const before = await call('admin/analytics', admin)
+  const show = await act('show', 0, { profile: manual })
+  expect(show.items).toEqual([])
+  expect(show.menuIds).toContain('pasta-carbonara')
+  expect(show.menuIds).not.toContain('merlot')
+  await act('set', 0, { profile: manual, id: 'pasta-carbonara', qty: 1 })
+  const t = (await act('send', 1, { profile: manual })).visit.ticket
+  await call('waiter/orders/' + t.id, waiter, { status: 'accepted' }, 200, true)
+  expect(await call('admin/analytics', admin)).toMatchObject({
+    shown: before.shown,
+    added: 0,
+    amount: 0,
+    manualAmount: 690,
+  })
+})
+test('ручной выбор не обходит фильтры, повторная проверка при отправке', async () => {
+  const manual = { ...profile, optOut: true, allergies: ['орехи'] }
+  for (const id of ['merlot', 'tiramisu', 'brownie', 'shrimp', 'steak-ribeye']) {
+    await act('set', 0, { profile: manual, id, qty: 1 }, 409)
+  }
+  await act('set', 0, { profile: manual, id: 'water', qty: 1 })
+  await act('send', 1, { profile: { ...manual, restrictions: ['киви'] } }, 409)
+})
+test('смена режима сохраняет выбранную рекомендацию и ручную позицию', async () => {
+  await add()
+  const manual = { ...profile, optOut: true }
+  await act('set', 1, { profile: manual, id: 'eggplant', qty: 1 })
+  expect((await act('show', 2)).visit.lines).toHaveLength(2)
+  expect((await act('send', 2, { profile: manual })).visit.ticket.lines).toHaveLength(2)
+})

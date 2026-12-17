@@ -32,7 +32,9 @@ function Charts({ m, items }: { m: Metrics; items: MenuItem[] }) {
           Пропустили: m.skipped,
           Конверсия: m.shown ? ((100 * m.added) / m.shown).toFixed(1) + '%' : '—',
           'Подтверждено заявок': m.confirmed,
-          'Сумма подтверждений': money(m.amount),
+          'Сумма подтверждений': money(m.amount + m.manualAmount),
+          'Из рекомендаций': money(m.amount),
+          'Из меню': money(m.manualAmount),
         }).map(([k, v]) => (
           <div key={k}>
             <small>{k}</small>
