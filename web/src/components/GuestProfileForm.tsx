@@ -81,11 +81,11 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
     >
       <div className="guest-form-head">
         <h2>Ваши предпочтения</h2>
-        <p>Подберём дополнения по вашему вкусу.</p>
+        <p>Подберём блюда и напитки по вашему вкусу.</p>
       </div>
 
       <label className="guest-field">
-        <span>Бюджет на одно дополнение, ₽</span>
+        <span>Бюджет на одну позицию, ₽</span>
         <input
           type="number"
           inputMode="numeric"
@@ -181,7 +181,7 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
 
       {optOut && (
         <p className="guest-hint">
-          Можно завершить визит без дополнений.
+          Можно завершить визит без выбора блюд.
         </p>
       )}
 
