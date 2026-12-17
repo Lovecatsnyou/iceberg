@@ -132,7 +132,7 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
               aria-pressed={allergies.includes(value)}
               onClick={() => setAllergies((current) => toggle(current, value))}
             >
-              {value}
+              {value === 'сульфиты' ? 'сульфиты (консерванты в вине)' : value}
             </button>
           ))}
         </div>
