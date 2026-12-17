@@ -5,6 +5,14 @@ export const labels = {
   after_main: 'К основному',
   before_dessert: 'На десерт',
 }
+export const pairingSections = {
+  all: 'Подборка',
+  side: 'Гарниры',
+  salad: 'Салаты',
+  drink: 'Напитки',
+  wine: 'Вино',
+}
+export type PairingSection = keyof typeof pairingSections
 export const statuses = { new: 'Новая', accepted: 'Принята', done: 'Выполнена', rejected: 'Отклонена' }
 export type Status = keyof typeof statuses
 export interface Line {
@@ -13,6 +21,7 @@ export interface Line {
   price: number
   qty: number
   stage: Stage | 'menu'
+  pairedWith?: string
 }
 export interface Ticket {
   id: string
@@ -32,6 +41,7 @@ export interface Visit {
   ticket?: Ticket
   finished?: boolean
   main?: string
+  mainId?: string
 }
 export const total = (lines: Line[]) => lines.reduce((sum, l) => sum + l.price * l.qty, 0)
 export interface Metrics {

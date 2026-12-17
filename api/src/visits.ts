@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { recommend, menuIssue, profileWarning } from '../../shared/recommend'
 import type { MenuItem, Rules, Stage, ScoredItem } from '../../shared/types'
 import { total, type Visit, type Ticket, type Status, type Metrics } from '../../shared/visit'
+import { pairingSections, type PairingSection } from '../../shared/visit'
 import type { Selection } from './engine'
 
 const token = () => randomBytes(32).toString('hex')
@@ -11,8 +12,10 @@ const hash = (v: string) => createHash('sha256').update(v).digest()
 const bearer = (r: FastifyRequest) =>
   r.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ''
 type Action = Selection & {
-  action: 'show' | 'set' | 'skip' | 'send' | 'finish'
+  action: 'main' | 'show' | 'set' | 'skip' | 'send' | 'finish'
+  section?: PairingSection
   id?: string
+  mainPrice?: number
   qty?: number
   revision: number
 }
@@ -34,7 +37,11 @@ function eligible(state: State, a: Selection, id: string, stage: Stage) {
     menu: state.items.filter((i) => i.id === id || i.id === a.selectedMainId),
   }).items.find((x) => x.id === id)
 }
-function suggestions(state: State, a: Selection, v: Visit) {
+function pairingSection(item: MenuItem) {
+  if (item.category === 'side' && /салат/i.test(item.name)) return 'salad'
+  return item.category
+}
+function suggestions(state: State, a: Action, v: Visit) {
   const chosen = state.items.filter((i) => v.lines.some((l) => l.id === i.id))
   const pool = state.items.filter((i) => !v.skipped.includes(i.id) && !chosen.includes(i))
   const result = recommend({ ...a, rules: state.rules, menu: pool })
@@ -47,8 +54,15 @@ function suggestions(state: State, a: Selection, v: Visit) {
       return score ? [{ i, score }] : []
     })
     .sort((a, b) => b.score.score - a.score.score)
+  // Filter the full eligible pool before applying the restaurant's display limit.
+  const sections = [...new Set(candidates.map(({ i }) => pairingSection(i)))]
+  const section = a.stage === 'after_main' ? a.section : undefined
+  const matching =
+    section && section !== 'all'
+      ? candidates.filter(({ i }) => pairingSection(i) === section)
+      : candidates
   while (items.length < state.rules.maxRecommendations) {
-    const rest = candidates.filter((c) => !used.has(group(c.i)))
+    const rest = matching.filter((c) => !used.has(group(c.i)))
     const next = rest.find((c) => !categories.has(c.i.category)) ?? rest[0]
     if (!next) break
     used.add(group(next.i))
@@ -57,7 +71,12 @@ function suggestions(state: State, a: Selection, v: Visit) {
   }
   return {
     items,
-    message: items.length ? '' : result.noMatchReason || 'Больше подходящих дополнений нет',
+    sections,
+    message: items.length
+      ? ''
+      : section && section !== 'all'
+        ? 'В этой категории больше нет подходящих позиций.'
+        : result.noMatchReason || 'Больше подходящих дополнений нет',
   }
 }
 
@@ -155,8 +174,10 @@ export function registerVisits(
           required: [...selection.required, 'action', 'revision'],
           properties: {
             ...selection.properties,
-            action: { enum: ['show', 'set', 'skip', 'send', 'finish'] },
+            action: { enum: ['main', 'show', 'set', 'skip', 'send', 'finish'] },
+            section: { enum: Object.keys(pairingSections) },
             id: { type: 'string' },
+            mainPrice: { type: 'number', minimum: 0 },
             qty: { type: 'integer', minimum: 0, maximum: 20 },
             revision: { type: 'integer', minimum: 0 },
           },
@@ -181,6 +202,11 @@ export function registerVisits(
       const warning = profileWarning(a.profile)
       const allowed = (item: MenuItem) =>
         !warning && !menuIssue(item, a.profile, state.rules.allowAlcohol)
+      // A main dish is explicitly chosen at the displayed price; the budget limits suggestions.
+      const allowedMain = (i: MenuItem) =>
+        i.category === 'main' &&
+        !warning &&
+        !menuIssue(i, { ...a.profile, budget: Number.MAX_SAFE_INTEGER }, state.rules.allowAlcohol)
       if (a.action === 'show') {
         if (a.profile.optOut) {
           const menuIds = state.items.filter(allowed).map((item) => item.id)
@@ -192,6 +218,20 @@ export function registerVisits(
             message: warning || 'Нет доступных позиций. Проверьте бюджет и ограничения.',
           }
         }
+        if (a.stage === 'after_main') {
+          const mains = state.items.filter(allowedMain)
+          if (!main || !mains.includes(main)) {
+            return {
+              visit: v,
+              items: [],
+              mainIds: mains.map((i) => i.id),
+              version: state.version,
+              message:
+                warning ||
+                (main ? 'Блюдо больше недоступно. Выберите другое.' : 'Нет подходящих основных блюд.'),
+            }
+          }
+        }
         const result = suggestions(state, a, v)
         v.batch = { stage: a.stage, ids: result.items.map((i) => i.id), version: state.version }
         write(key, v)
@@ -199,29 +239,55 @@ export function registerVisits(
         return { visit: v, ...result, version: state.version }
       }
       const line = v.lines.find((l) => l.id === a.id)
-      if (a.action === 'finish') {
+      if (a.action === 'main') {
+        const item = state.items.find((i) => i.id === a.id)
+        if (!item || !allowedMain(item) || item.price !== a.mainPrice)
+          return conflict('Проверьте цену, наличие и состав основного блюда.')
+        // Replace the previous main, reusing an existing manual line without doubling it.
+        v.lines = v.lines.filter((l) => l.id !== v.mainId && l.id !== item.id)
+        v.lines.unshift({
+          id: item.id,
+          name: item.name,
+          price: item.price,
+          qty: line?.qty ?? 1,
+          stage: 'menu',
+        })
+        v.mainId = item.id
+        delete v.batch
+      } else if (a.action === 'finish') {
         if (v.lines.length) return conflict('Сначала уберите дополнения')
         v.finished = true
       } else if (a.action === 'send') {
         if (!v.lines.length) return conflict('Выбор пуст')
-        if (main && !main.available) return conflict('Основное блюдо в стоп-листе')
+        const selectedMainId = v.mainId ?? a.selectedMainId
         for (const l of v.lines) {
           const item = state.items.find((i) => i.id === l.id)
           if (
             !item?.available ||
             item.price !== l.price ||
-            !(l.stage === 'menu' ? allowed(item) : eligible(state, a, l.id, l.stage))
+            !(l.id === v.mainId
+              ? allowedMain(item)
+              : l.stage === 'menu'
+                ? allowed(item)
+                : eligible(
+                    state,
+                    { ...a, selectedMainId: selectedMainId ?? l.pairedWith },
+                    l.id,
+                    l.stage,
+                  ))
           )
             return conflict(
               l.name +
                 ' — изменились цена, наличие или условия подбора. Уберите позицию и проверьте выбор.',
             )
         }
-        v.main = main?.name
+        v.main = v.lines.find((l) => l.id === v.mainId)?.name
         v.ticket = { id: randomUUID(), table: v.table, lines: v.lines, status: 'new', time: Date.now() }
       } else if (a.action === 'set' && line && a.qty !== undefined) {
-        if (!a.qty) v.lines = v.lines.filter((l) => l !== line)
-        else line.qty = a.qty
+        if (!a.qty) {
+          if (line.id === v.mainId) delete v.mainId
+          v.lines = v.lines.filter((l) => l !== line)
+        } else line.qty = a.qty
       } else if (a.profile.optOut) {
         const item = state.items.find((i) => i.id === a.id)
         if (a.action !== 'set' || line || !a.qty || !item || !allowed(item))
@@ -246,7 +312,14 @@ export function registerVisits(
           v.skipped.push(item.id)
           event(item.id, 'skipped')
         } else if (a.qty) {
-          v.lines.push({ id: item.id, name: item.name, price: item.price, qty: a.qty, stage: a.stage })
+          v.lines.push({
+            id: item.id,
+            name: item.name,
+            price: item.price,
+            qty: a.qty,
+            stage: a.stage,
+            pairedWith: a.stage === 'after_main' ? a.selectedMainId : undefined,
+          })
           event(item.id, 'added')
         } else return reply.code(400).send({ error: 'Укажите количество' })
       }

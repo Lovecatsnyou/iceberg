@@ -166,3 +166,45 @@ test('смена режима сохраняет выбранную рекоме
   expect((await act('show', 2)).visit.lines).toHaveLength(2)
   expect((await act('send', 2, { profile: manual })).visit.ticket.lines).toHaveLength(2)
 })
+
+test('основные блюда и категории дополнений разделены, фильтры применяются до лимита', async () => {
+  const stage = 'after_main'
+  const main = await act('show', 0, { stage, profile: { ...profile, allergies: ['молоко'] } })
+  expect(main.mainIds).not.toContain('steak-ribeye')
+  expect(main.mainIds).toContain('salmon')
+  expect(main.items).toEqual([])
+  await call('admin/rules', admin, { maxRecommendations: 1 }, 200, true)
+  const context = { stage, selectedMainId: 'steak-ribeye' }
+  const sides = await act('show', 0, { ...context, section: 'side' })
+  expect(sides.sections).toEqual(expect.arrayContaining(['salad', 'drink', 'side']))
+  expect(sides.sections).not.toContain('wine')
+  expect(sides.items).toHaveLength(1)
+  expect(sides.items[0].id).not.toBe('salad')
+  const salad = await act('show', 0, { ...context, section: 'salad' })
+  expect(salad.items.map((i: { id: string }) => i.id)).toEqual(['salad'])
+  await call('admin/menu/salad', admin, { available: false }, 200, true)
+  expect((await act('show', 0, { ...context, section: 'salad' })).items).toEqual([])
+})
+
+test('основное в заказе один раз, с серверной ценой и количеством', async () => {
+  const fish = { id: 'salmon', mainPrice: 990 }
+  await act('main', 0, { ...fish, mainPrice: 1 }, 409)
+  await act('main', 0, { ...fish, profile: { ...profile, allergies: ['рыба'] } }, 409)
+  await act('main', 0, { id: 'steak-ribeye', mainPrice: 1200 })
+  await act('main', 1, fish)
+  await act('set', 2, { id: 'salmon', qty: 2 })
+  await act('main', 3, fish)
+  const t = (await act('send', 4)).visit.ticket
+  expect(t.lines).toEqual([{ id: 'salmon', name: 'Лосось на гриле', price: 990, qty: 2, stage: 'menu' }])
+  expect((await call('waiter/orders', waiter))[0].lines).toEqual(t.lines)
+})
+test('удаление основного сохраняет выбранный салат', async () => {
+  const selection = { stage: 'after_main', selectedMainId: 'salmon', section: 'salad' }
+  await act('main', 0, { id: 'salmon', mainPrice: 990 })
+  await act('show', 1, selection)
+  await act('set', 1, { ...selection, id: 'salad', qty: 1 })
+  await act('set', 2, { id: 'salmon', qty: 0 })
+  const sent = await act('send', 3)
+  expect(sent.visit.mainId).toBeUndefined()
+  expect(sent.visit.ticket.lines.map((l: { id: string }) => l.id)).toEqual(['salad'])
+})

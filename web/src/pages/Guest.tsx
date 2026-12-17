@@ -4,15 +4,25 @@ import { GuestProfileForm } from '../components/GuestProfileForm'
 import Photo from '../components/Photo'
 import { api, money } from '../lib/guestApi'
 import { stages, labels, statuses, total, type Visit, type Line } from '../../../shared/visit'
+import { pairingSections, type PairingSection } from '../../../shared/visit'
 import type { MenuItem, GuestProfile, ScoredItem } from '../../../shared/types'
 import './Guest.css'
 
 type Screen = 'profile' | 'browse' | 'review'
-type Context = { profile: GuestProfile; screen: Screen; step: number; selectedMainId?: string }
+type Context = {
+  profile: GuestProfile
+  screen: Screen
+  step: number
+  pairing?: boolean
+  section?: PairingSection
+  selectedMainId?: string
+}
 type Result = {
   visit: Visit
   items?: ScoredItem[]
   menuIds?: string[]
+  mainIds?: string[]
+  sections?: PairingSection[]
   menuTime?: string
   message?: string
   version: number
@@ -35,13 +45,18 @@ export default function Guest() {
   const [offline, network] = useState('')
   const [category, filter] = useState('')
   const [busy, setBusy] = useState(false)
-  const { step, profile, screen, selectedMainId } = ctx
+  const { step, profile, screen } = ctx
+  const selectedMainId = visit?.mainId ?? ctx.selectedMainId
   const stage = stages[step]
+  const pairing = step === 1 && ctx.pairing && !!selectedMainId && !result?.mainIds
+  const section = ctx.section ?? 'all'
+  const pickingMain = step === 1 && !profile.optOut && !pairing
   const token = () => sessionStorage.getItem(key) || ''
   const ticket = visit?.ticket
   const closed = !!ticket || visit?.finished
   function go(update: Partial<Context>) {
     const next = { ...ctx, ...update }
+    if (update.step !== undefined && update.step !== step) next.section = 'all'
     sessionStorage.setItem(key + '!', JSON.stringify(next))
     setCtx(next)
     if (update.profile) filter('')
@@ -82,13 +97,16 @@ export default function Guest() {
         setMenu(data.items)
         if (
           screen === 'browse' &&
-          (!result || result.version !== data.version || result.menuTime !== data.updatedAt ||
+          (!result ||
+            result.version !== data.version ||
+            result.menuTime !== data.updatedAt ||
             result.visit.revision !== v.revision)
         ) {
           const next = await api<Result>('visit', token(), {
             profile,
             stage,
-            selectedMainId,
+            selectedMainId: step === 1 && !ctx.pairing ? undefined : v.mainId ?? ctx.selectedMainId,
+            section,
             action: 'show',
             revision: v.revision,
           })
@@ -104,8 +122,7 @@ export default function Guest() {
         if (alive) timer = window.setTimeout(sync, 3500)
       }
     }
-    if (busy || visit?.finished || ticket?.status === 'done' || ticket?.status === 'rejected')
-      return
+    if (busy || visit?.finished || ticket?.status === 'done' || ticket?.status === 'rejected') return
     let timer = window.setTimeout(sync, 0)
     window.addEventListener('online', sync)
     document.addEventListener('visibilitychange', sync)
@@ -123,6 +140,7 @@ export default function Guest() {
     try {
       const res = await api<Result>('visit', token(), {
         action,
+        mainPrice: action === 'main' ? menu.find((i) => i.id === id)?.price : undefined,
         id,
         qty,
         revision: visit.revision,
@@ -131,6 +149,13 @@ export default function Guest() {
         selectedMainId,
       })
       setVisit(res.visit)
+      if (action === 'main') {
+        go({ selectedMainId: undefined, pairing: true, section: 'all' })
+      } else if (action === 'set' && qty === 0 && selectedMainId === id) {
+        const next = { ...ctx, selectedMainId: undefined, pairing: false }
+        sessionStorage.setItem(key + '!', JSON.stringify(next))
+        setCtx(next)
+      }
       // Preserve the rendered batch, open details and scroll position during quantity changes.
       if (action === 'set') setResult((current) => current && { ...current, visit: res.visit })
       if (res.visit.ticket || res.visit.finished) {
@@ -174,6 +199,7 @@ export default function Guest() {
       <article className="line" key={l.id}>
         <Photo id={l.id} />
         <div>
+          {visit?.mainId === l.id && <small className="main-label">Основное блюдо</small>}
           <strong>{l.name}</strong>
           <p>
             {l.qty} × {money(l.price)} · {money(l.qty * l.price)}
@@ -233,7 +259,18 @@ export default function Guest() {
               ) : (
                 <button onClick={() => go({ screen: 'browse' })}>← Вернуться</button>
               )}
-              {(visit.main || main) && <p>Основное блюдо · {visit.main || main?.name}</p>}
+              {!closed && main && !visit.mainId && !lines.some((l) => l.id === main.id) && (
+                <article className="line">
+                  <Photo id={main.id} />
+                  <div>
+                    <strong>{main.name}</strong>
+                    <small>Пока только для подбора</small>
+                    <button className="primary" onClick={() => change('main', main.id)}>
+                      Добавить за {money(main.price)}
+                    </button>
+                  </div>
+                </article>
+              )}
               {lines.map(row)}
               {lines.length ? (
                 <>
@@ -337,14 +374,14 @@ export default function Guest() {
                   <button
                     key={s}
                     aria-current={step === i ? 'step' : undefined}
-                    onClick={() => go({ step: i })}
+                    onClick={() => go({ step: i, pairing: false })}
                   >
-                    0{i + 1} {labels[s]}
+                    0{i + 1} {i === 1 ? 'Основное' : labels[s]}
                   </button>
                 ))}
               </nav>
               <div className="spread">
-                <h1>{labels[stage]}</h1>
+                <h1>{pickingMain ? 'Основное блюдо' : pairing ? 'Дополнения' : labels[stage]}</h1>
                 <button onClick={() => go({ screen: 'profile' })}>Настроить</button>
               </div>
               <button
@@ -353,71 +390,126 @@ export default function Guest() {
               >
                 Меню без советов →
               </button>
-              {step === 1 && (
-                <select
-                  aria-label="Основное блюдо"
-                  value={selectedMainId || ''}
-                  onChange={(e) => go({ selectedMainId: e.target.value || undefined })}
-                >
-                  <option value="">Выберите основное блюдо</option>
-                  {menu
-                    .filter((i) => i.category === 'main' && i.available)
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name}
-                      </option>
-                    ))}
-                </select>
-              )}
-              {!result ? (
-                <p>Подбираем…</p>
-              ) : result.items?.length ? (
-                <div className="offers">
-                  {result.items.map((s) => {
-                    const i = menu.find((m) => m.id === s.id)
-                    const selected = lines.find((l) => l.id === s.id)
-                    return (
-                      i && (
-                        <article key={s.id} className={selected ? 'picked' : undefined}>
-                          <Photo id={i.id} />
-                          <div>
-                            <h2>{i.name}</h2>
-                            <strong>{money(i.price)}</strong>
-                            <p>{s.reasons[0]}</p>
-                            <details>
-                              <summary>Состав и подбор</summary>
-                              <p>{i.ingredients.join(', ')}</p>
-                              {!i.allergensVerified && <b>Состав не подтверждён</b>}
-                              <p>{s.reasons.join(' · ')}</p>
-                            </details>
-                            <div className="offer-controls">
-                              {selected ? (
-                                quantity(selected)
-                              ) : (
-                                <div className="actions">
-                                  <button className="primary" onClick={() => change('set', i.id, 1)}>
-                                    Добавить
-                                  </button>
-                                  <button onClick={() => change('skip', i.id)}>Пропустить</button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </article>
-                      )
-                    )
-                  })}
-                </div>
+              {pickingMain ? (
+                <>
+                  <p className="main-hint">
+                    Выберите основное блюдо. Оно войдёт в заказ, а затем мы подберём дополнения.
+                  </p>
+                  {!result ? (
+                    <p>Открываем меню…</p>
+                  ) : (
+                    <>
+                      {(!result.mainIds?.length ||
+                        (selectedMainId && !result.mainIds.includes(selectedMainId))) && (
+                        <p className="notice">{result.message}</p>
+                      )}
+                      <div className="main-list">
+                        {menu
+                          .filter((i) => result.mainIds?.includes(i.id))
+                          .map((i) => (
+                            <article key={i.id} className={selectedMainId === i.id ? 'picked' : ''}>
+                              <button className="main-choice" onClick={() => change('main', i.id)}>
+                                <Photo id={i.id} />
+                                <span>
+                                  <strong>{i.name}</strong>
+                                  <span>{money(i.price)}</span>
+                                  {i.price > profile.budget && <small>Выше бюджета</small>}
+                                  <span className="choose">
+                                    {visit.mainId === i.id
+                                      ? 'К дополнениям'
+                                      : visit.mainId
+                                        ? 'Заменить'
+                                        : 'Добавить в заказ'}{' '}
+                                    →
+                                  </span>
+                                </span>
+                              </button>
+                              <details>
+                                <summary>Состав</summary>
+                                <p>{i.ingredients.join(', ')}</p>
+                                {!i.allergensVerified && <b>Состав не подтверждён</b>}
+                              </details>
+                            </article>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </>
               ) : (
-                <p className="notice">{result.message}</p>
+                <>
+                  {pairing && main && (
+                    <>
+                      <div className="pair-reference">
+                        <Photo id={main.id} />
+                        <strong>{main.name}</strong>
+                        <button onClick={() => go({ pairing: false })}>Изменить</button>
+                      </div>
+                      <div className="pair-tabs" role="group" aria-label="Категории дополнений">
+                        {(Object.keys(pairingSections) as PairingSection[])
+                          .filter((k) => k === 'all' || k === section || result?.sections?.includes(k))
+                          .map((k) => (
+                            <button
+                              key={k}
+                              aria-pressed={section === k}
+                              onClick={() => section !== k && go({ section: k })}
+                            >
+                              {pairingSections[k]}
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                  {!result ? (
+                    <p>Подбираем…</p>
+                  ) : result.items?.length ? (
+                    <div className="offers">
+                      {result.items.map((s) => {
+                        const i = menu.find((m) => m.id === s.id)
+                        const selected = lines.find((l) => l.id === s.id)
+                        return (
+                          i && (
+                            <article key={s.id} className={selected ? 'picked' : undefined}>
+                              <Photo id={i.id} />
+                              <div>
+                                <h2>{i.name}</h2>
+                                <strong>{money(i.price)}</strong>
+                                <p>{s.reasons[0]}</p>
+                                <details>
+                                  <summary>Состав и подбор</summary>
+                                  <p>{i.ingredients.join(', ')}</p>
+                                  {!i.allergensVerified && <b>Состав не подтверждён</b>}
+                                  <p>{s.reasons.join(' · ')}</p>
+                                </details>
+                                <div className="offer-controls">
+                                  {selected ? (
+                                    quantity(selected)
+                                  ) : (
+                                    <div className="actions">
+                                      <button className="primary" onClick={() => change('set', i.id, 1)}>
+                                        Добавить
+                                      </button>
+                                      <button onClick={() => change('skip', i.id)}>Пропустить</button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </article>
+                          )
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <p className="notice">{result.message}</p>
+                  )}
+                  <div className="more-space">
+                    {result?.items?.some((item) => lines.some((l) => l.id === item.id)) && (
+                      <button className="more" onClick={() => go({ step })}>
+                        Подобрать ещё
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
-              <div className="more-space">
-                {result?.items?.some((item) => lines.some((l) => l.id === item.id)) && (
-                  <button className="more" onClick={() => go({ step })}>
-                    Подобрать ещё
-                  </button>
-                )}
-              </div>
             </>
           )}
           {!review && screen === 'browse' && (
@@ -434,7 +526,13 @@ export default function Guest() {
                 <button
                   className="previous"
                   onClick={() =>
-                    go(profile.optOut || step === 0 ? { screen: 'profile' } : { step: step - 1 })
+                    go(
+                      profile.optOut || step === 0
+                        ? { screen: 'profile' }
+                        : pairing
+                          ? { pairing: false }
+                          : { step: step - 1, pairing: step === 2 && !!selectedMainId },
+                    )
                   }
                 >
                   ← Назад
@@ -445,7 +543,7 @@ export default function Guest() {
                     go(
                       profile.optOut || step === stages.length - 1
                         ? { screen: 'review' }
-                        : { step: step + 1 },
+                        : { step: step + 1, pairing: false },
                     )
                   }
                 >
