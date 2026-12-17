@@ -74,7 +74,10 @@ button {
   padding: 8px 12px;
   border-radius: 12px;
   font-weight: 600;
-  transition: 0.18s;
+  transition:
+    background-color 0.18s,
+    transform 0.18s;
+  touch-action: manipulation;
 }
 button:hover {
   background: #193c3010;
@@ -167,5 +170,13 @@ aside[role='alert'] {
       opacity: 0.45;
       transform: translateY(6px);
     }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+  button:active {
+    transform: none;
   }
 }

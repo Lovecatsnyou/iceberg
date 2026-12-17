@@ -112,7 +112,8 @@ export default function Guest() {
         selectedMainId,
       })
       setVisit(res.visit)
-      setResult(undefined)
+      // Preserve the rendered batch, open details and scroll position during quantity changes.
+      if (action === 'set') setResult((current) => current && { ...current, visit: res.visit })
       if (res.visit.ticket || res.visit.finished) {
         sessionStorage.removeItem(key + '!')
         window.scrollTo(0, 0)
@@ -127,6 +128,24 @@ export default function Guest() {
   const sum = money(total(lines))
   const review = screen === 'review' || closed
   const main = menu.find((i) => i.id === selectedMainId)
+  function quantity(l: Line) {
+    return (
+      <div className="counter">
+        <button aria-label="Уменьшить" onClick={() => change('set', l.id, l.qty - 1)}>
+          −
+        </button>
+        <output aria-label="Порций">{l.qty}</output>
+        <button
+          aria-label="Увеличить"
+          disabled={l.qty >= 20}
+          onClick={() => change('set', l.id, l.qty + 1)}
+        >
+          +
+        </button>
+        <button onClick={() => change('set', l.id, 0)}>Убрать</button>
+      </div>
+    )
+  }
   function row(l: Line) {
     const item = menu.find((i) => i.id === l.id)
     return (
@@ -142,20 +161,7 @@ export default function Guest() {
               {(!item?.available || item.price !== l.price) && (
                 <small role="alert">Проверьте наличие и цену</small>
               )}
-              <div className="counter">
-                <button aria-label="Уменьшить" onClick={() => change('set', l.id, l.qty - 1)}>
-                  −
-                </button>
-                {l.qty}
-                <button
-                  aria-label="Увеличить"
-                  disabled={l.qty >= 20}
-                  onClick={() => change('set', l.id, l.qty + 1)}
-                >
-                  +
-                </button>
-                <button onClick={() => change('set', l.id, 0)}>Убрать</button>
-              </div>
+              {quantity(l)}
             </>
           )}
         </div>
@@ -283,9 +289,10 @@ export default function Guest() {
                 <div className="offers">
                   {result.items.map((s) => {
                     const i = menu.find((m) => m.id === s.id)
+                    const selected = lines.find((l) => l.id === s.id)
                     return (
                       i && (
-                        <article key={s.id}>
+                        <article key={s.id} className={selected ? 'picked' : undefined}>
                           <Photo id={i.id} />
                           <div>
                             <h2>{i.name}</h2>
@@ -297,11 +304,17 @@ export default function Guest() {
                               {!i.allergensVerified && <b>Состав не подтверждён</b>}
                               <p>{s.reasons.join(' · ')}</p>
                             </details>
-                            <div className="actions">
-                              <button className="primary" onClick={() => change('set', i.id, 1)}>
-                                Добавить
-                              </button>
-                              <button onClick={() => change('skip', i.id)}>Пропустить</button>
+                            <div className="offer-controls">
+                              {selected ? (
+                                quantity(selected)
+                              ) : (
+                                <div className="actions">
+                                  <button className="primary" onClick={() => change('set', i.id, 1)}>
+                                    Добавить
+                                  </button>
+                                  <button onClick={() => change('skip', i.id)}>Пропустить</button>
+                                </div>
+                              )}
                             </div>
                           </div>
                         </article>
@@ -318,17 +331,22 @@ export default function Guest() {
               >
                 {step === 2 ? 'К итогу' : 'Пропустить этап'} →
               </button>
-              {!!lines.length && (
-                <section>
-                  <h2>В выборе</h2>
-                  {lines.map(row)}
-                </section>
-              )}
+              <div className="more-space">
+                {result?.items?.some((item) => lines.some((l) => l.id === item.id)) && (
+                  <button className="more" onClick={() => go({ step })}>
+                    Подобрать ещё
+                  </button>
+                )}
+              </div>
             </>
           )}
           {!review && screen === 'browse' && (
-            <footer>
-              <button className="primary spread" onClick={() => go({ screen: 'review' })}>
+            <footer aria-live="polite" aria-atomic="true">
+              <button
+                className="primary spread"
+                aria-busy={busy}
+                onClick={() => go({ screen: 'review' })}
+              >
                 Ваш выбор · {lines.reduce((n, l) => n + l.qty, 0)} <span>{sum} →</span>
               </button>
             </footer>

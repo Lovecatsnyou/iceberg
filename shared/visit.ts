@@ -27,6 +27,7 @@ export interface Visit {
   table: string
   lines: Line[]
   skipped: string[]
+  batch?: { stage: Stage; ids: string[]; version: number }
   revision: number
   ticket?: Ticket
   finished?: boolean

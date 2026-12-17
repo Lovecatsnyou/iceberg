@@ -179,6 +179,8 @@ export function registerVisits(
           .run(key, a.stage, id, kind, Date.now())
       if (a.action === 'show') {
         const result = suggestions(state, a, v)
+        v.batch = { stage: a.stage, ids: result.items.map((i) => i.id), version: state.version }
+        write(key, v)
         for (const i of result.items) event(i.id, 'shown')
         return { visit: v, ...result, version: state.version }
       }
@@ -206,7 +208,12 @@ export function registerVisits(
         const item = state.items.find((i) => i.id === a.id)
         if (
           !item ||
-          !suggestions(state, a, v).items.some((i) => i.id === item.id) ||
+          line ||
+          v.batch?.stage !== a.stage ||
+          v.batch.version !== state.version ||
+          !v.batch.ids.includes(item.id) ||
+          v.skipped.includes(item.id) ||
+          !eligible(state, a, item.id, a.stage) ||
           !db
             .prepare("SELECT 1 FROM events WHERE visit=? AND stage=? AND item=? AND kind='shown'")
             .get(key, a.stage, item.id)

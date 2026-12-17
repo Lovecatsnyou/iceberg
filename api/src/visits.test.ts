@@ -113,3 +113,22 @@ test('изоляция ролей и гостей одного стола', asyn
   await call('login', '', { role: 'admin', password: 'wrong' }, 401)
   await call('visit', admin, undefined, 401)
 })
+
+test('остальные карточки доступны после выбора, повторная выдача исключает выбранное', async () => {
+  const { items } = await act('show')
+  expect(items.length).toBeGreaterThan(1)
+  for (const [revision, item] of items.entries()) {
+    await act('set', revision, { id: item.id, qty: 1 })
+  }
+  const next = await act('show', items.length)
+  expect(next.visit.lines).toHaveLength(items.length)
+  for (const item of items) {
+    expect(next.items).not.toContainEqual(expect.objectContaining({ id: item.id }))
+  }
+})
+
+test('изменение стоп-листа отменяет добавление из старой выдачи', async () => {
+  await call('admin/menu/' + id, admin, { available: false }, 200, true)
+  await act('set', 0, { id, qty: 1 }, 409)
+  expect((await call('visit', guest)).lines).toEqual([])
+})

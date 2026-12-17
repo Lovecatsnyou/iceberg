@@ -142,3 +142,59 @@
 .order .actions .primary {
   width: auto;
 }
+@media (max-width: 799px) {
+  .dashboard nav {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 12px;
+    justify-content: space-between;
+  }
+  .dashboard nav .brand {
+    flex: 1 0 65%;
+    font-size: 26px;
+  }
+  .dashboard nav button {
+    font-size: 14px;
+    padding: 8px;
+  }
+  .dashboard nav button:last-child {
+    order: -1;
+  }
+  .dashboard nav .brand {
+    order: -2;
+  }
+  .dashboard main {
+    margin: 0;
+    padding: 0 14px calc(40px + env(safe-area-inset-bottom));
+  }
+  .dashboard .line {
+    gap: 8px;
+    font-size: 15px;
+  }
+  .dashboard .line div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dashboard .line button {
+    font-size: 13px;
+  }
+  .dashboard .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard .order {
+    padding: 14px;
+  }
+  .dashboard .order .actions {
+    flex-wrap: wrap;
+  }
+  .dashboard .actions:has(select) {
+    display: block;
+  }
+  .dashboard select,
+  .dashboard input:not([type='checkbox']) {
+    max-width: none;
+  }
+  .login h1 {
+    font-size: clamp(28px, 8vw, 40px);
+  }
+}
