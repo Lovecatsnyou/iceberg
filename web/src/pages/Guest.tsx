@@ -325,12 +325,6 @@ export default function Guest() {
               ) : (
                 <p className="notice">{result.message}</p>
               )}
-              <button
-                className="next"
-                onClick={() => go(step === 2 ? { screen: 'review' } : { step: step + 1 })}
-              >
-                {step === 2 ? 'К итогу' : 'Пропустить этап'} →
-              </button>
               <div className="more-space">
                 {result?.items?.some((item) => lines.some((l) => l.id === item.id)) && (
                   <button className="more" onClick={() => go({ step })}>
@@ -341,14 +335,31 @@ export default function Guest() {
             </>
           )}
           {!review && screen === 'browse' && (
-            <footer aria-live="polite" aria-atomic="true">
-              <button
-                className="primary spread"
-                aria-busy={busy}
-                onClick={() => go({ screen: 'review' })}
-              >
-                Ваш выбор · {lines.reduce((n, l) => n + l.qty, 0)} <span>{sum} →</span>
-              </button>
+            <footer>
+              <div className="step-controls">
+                <button
+                  className="spread basket"
+                  aria-live="polite"
+                  aria-busy={busy}
+                  onClick={() => go({ screen: 'review' })}
+                >
+                  Ваш выбор · {lines.reduce((n, l) => n + l.qty, 0)} <span>{sum} →</span>
+                </button>
+                <button
+                  className="previous"
+                  onClick={() => go(step === 0 ? { screen: 'profile' } : { step: step - 1 })}
+                >
+                  ← Назад
+                </button>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    go(step === stages.length - 1 ? { screen: 'review' } : { step: step + 1 })
+                  }
+                >
+                  {['К основному блюду', 'К десертам', 'Проверить выбор'][step]} →
+                </button>
+              </div>
             </footer>
           )}
         </fieldset>

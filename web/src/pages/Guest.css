@@ -140,13 +140,30 @@ summary {
   color: var(--rust);
   font-size: 14px;
 }
-.next {
-  display: block;
-  margin: 20px auto;
-  color: var(--rust);
+.guest:has(.step-controls) {
+  padding-bottom: calc(152px + env(safe-area-inset-bottom));
+}
+.guest:has(.step-controls) :is(button, select, summary) {
+  scroll-margin-bottom: calc(140px + env(safe-area-inset-bottom));
+}
+.step-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+.step-controls .basket {
+  grid-column: 1 / -1;
+  background: var(--light);
+  padding: 8px 14px;
+}
+.step-controls .previous {
+  border: 1px solid #cdd1c5;
+}
+.step-controls button {
+  padding: 12px;
 }
 .guest section,
-footer button {
+.step-controls {
   max-width: 640px;
   margin: auto;
 }
@@ -339,8 +356,9 @@ footer {
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 16px #143e3208;
   }
-  .guest footer button {
-    padding: 15px 16px;
+  .step-controls button {
+    font-size: clamp(14px, 4vw, 16px);
+    padding: 11px 8px;
   }
   .guest footer span {
     white-space: nowrap;
