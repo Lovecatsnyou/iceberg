@@ -1,72 +1,46 @@
-# Iceberg — кейс 20 «Система рекомендаций для гостя ресторана»
+# Iceberg · Своё Шеф
 
-Учебный прототип для хакатона «Вектор 2026»:
+Гость выбирает дополнения по QR-коду стола. Официант принимает заявку или объясняет отказ. Администратор управляет стоп-листом, правилами и видит результаты подбора. Учебное меню содержит 34 позиции. Изображения в web/public/menu.webp сгенерированы для демонстрации.
 
-- гость открывает страницу по QR и получает 1–3 дополнения к заказу;
-- ресторан управляет меню, стоп-листом и правилами;
-- подбор рассчитывает детерминированная функция `recommend()`.
+## Запуск
 
-## Структура
-
-```text
-shared/          типы и recommend() + 26 тестов правил
-data/            учебное меню, 34 позиции
-api/             Fastify API, 7 тестов, smoke-проверки
-web/             Vite + React: страница гостя и админка
-docs/            integration.md, rules.md, test-cases.md, demo-script.md
-slides/          презентация на 7 слайдов (pptx + pdf)
-```
-
-## Проверка правил
-
-Из корня репозитория:
+Нужны Node.js 22.13+ с node:sqlite и npm. Проверено на 22.23.4. Предупреждение ExperimentalWarning о SQLite для этой версии ожидаемо. Выполняйте команды из корня iceberg.
 
 ```bash
-npm install
-npm run typecheck
-npm test
+npm ci
+npm ci --prefix api
+npm ci --prefix web
+read -rsp 'Пароль администратора: ' ADMIN_PASSWORD; echo
+read -rsp 'Другой пароль для официанта: ' WAITER_PASSWORD; echo
+export ADMIN_PASSWORD WAITER_PASSWORD
+npm run api:dev
 ```
 
-Это 26 тестов правил из `shared/`. Тесты API запускаются отдельно из `api/`.
+Во втором терминале из того же каталога выполните `npm run web:dev`. Если пароль роли не задан, вход для неё закрыт. Используйте разные длинные пароли. При перезапуске API сотрудникам нужно войти заново.
 
-## Запуск API
+- [Гость за столом 12](http://localhost:5173/g/12)
+- [Официант](http://localhost:5173/waiter)
+- [Администратор](http://localhost:5173/admin)
+- [Проверка API](http://localhost:3001/api/health)
+
+Для телефона в доверенной локальной сети задайте перед запуском API `export GUEST_BASE_URL=http://192.168.1.10:5173`, подставив адрес компьютера. Откройте «QR-коды» в админке. Vite проксирует /api. Для развёртывания используйте HTTPS, один origin, прокси /api на Fastify и возврат web/dist/index.html для маршрутов React. Сервер разработки не предназначен для публичного доступа.
+
+## Проверки
 
 ```bash
-cd api
-npm install
-npm run dev
+npm run typecheck && npm run api:typecheck && npm run web:typecheck
+npm test && npm run api:test && npm run api:smoke
+npm run web:build
+(cd api && npx playwright install chromium --only-shell)
+npm --prefix api run browser
 ```
 
-По умолчанию API читает `../data/menu.json`, а подбор выполняет `../shared/recommend.ts`.
-Сервер слушает `0.0.0.0:3001`; проверка — `http://localhost:3001/api/health`.
+Браузерная проверка запускает временный сервер с web/dist, учебным меню и изолированной базой. Она декодирует PNG и открывает путь из QR на временном порту. Снимки сохраняются в /tmp/ice-*.png в Linux.
 
-## Запуск фронтенда
+## Устройство и границы
 
-Во втором терминале:
+React, TypeScript и Vite находятся в web. Fastify в api использует shared/recommend.ts для обязательных фильтров и оценки. Сценарий визита и метрики реализованы в api/src/visits.ts. По умолчанию api/iceberg.sqlite хранит настройки, наличие, визиты, события и заявки. Путь задаётся через DB_PATH. Профиль хранится в sessionStorage вкладки до отправки или завершения, передаётся для расчёта и повторной проверки. Заявка доступна по секретному токену в этой вкладке. Закрытие вкладки может лишить доступа к визиту.
 
-```bash
-cd web
-npm install
-npm run dev
-```
+MVP рассчитан на один ресторан и один процесс API. Доступ сотрудников по общей учётной записи каждой роли. Статический QR указывает стол и не доказывает физическое присутствие. Обновление выполняется опросом примерно раз в 3,5 секунды. Перед пилотом нужны регламент удаления старых визитов, резервные копии, проверка состава рестораном и защита публичного входа от массового создания сессий. Оплата, касса и учёт выручки отсутствуют.
 
-Открыть `http://localhost:5173/g/12` (гость) и `http://localhost:5173/admin` (админка).
-Vite проксирует `/api` на `http://localhost:3001`; для проверки на телефоне
-запускайте с `server.host: '0.0.0.0'` и задайте API `GUEST_BASE_URL` с IP ноутбука.
-
-Тесты и smoke-проверки API:
-
-```bash
-cd api
-npm run typecheck
-npm test
-npm run smoke
-```
-
-Подробности контракта и эндпоинтов — в [docs/integration.md](docs/integration.md),
-правила подбора — в [docs/rules.md](docs/rules.md), тестовые сценарии — в
-[docs/test-cases.md](docs/test-cases.md), сценарий защиты — в
-[docs/demo-script.md](docs/demo-script.md).
-
-Презентация: [slides/presentation.pptx](slides/presentation.pptx) и
-[slides/presentation.pdf](slides/presentation.pdf).
+[Демонстрация](docs/demo-script.md) · [API](docs/integration.md) · [Правила](docs/rules.md) · [Проверки](docs/test-cases.md)

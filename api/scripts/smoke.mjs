@@ -1,3 +1,6 @@
+process.env.DB_PATH=':memory:'
+process.env.ADMIN_PASSWORD='smoke'
+let authorization=''
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { loadEngine } from '../src/engine.ts'
@@ -8,7 +11,7 @@ const { app } = await import('../src/server.ts')
 const base = 'http://127.0.0.1:' + app.server.address().port + '/api/'
 async function check(path, method = 'GET', body, status = 200) {
   const res = await fetch(base + path, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {},
+    method, headers: body ? { authorization,'Content-Type': 'application/json' } : {authorization},
     body: JSON.stringify(body)
   })
   assert.equal(res.status, status, path)
@@ -17,6 +20,7 @@ async function check(path, method = 'GET', body, status = 200) {
   return res.headers.get('content-type') === 'image/png' ? res.arrayBuffer() : res.json()
 }
 try {
+  authorization='Bearer '+(await check('login','POST',{role:'admin',password:'smoke'})).token
   assert.deepEqual(await check('health'), { ok: true })
   assert.equal((await check('admin/state')).version, 1)
   assert.equal((await check('admin/menu/water', 'PATCH', { available: false })).version, 2)

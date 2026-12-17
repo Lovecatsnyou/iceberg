@@ -1,102 +1,22 @@
-export type Stage = 'before_order' | 'after_main' | 'before_dessert'
-
-export type MenuCategory =
-  | 'snack'
-  | 'main'
-  | 'side'
-  | 'dessert'
-  | 'drink'
-  | 'wine'
-
-export interface MenuItem {
-  id: string
-  name: string
-  category: MenuCategory
-  price: number
-  ingredients: string[]
-  allergens: string[]
-  allergensVerified: boolean
-  tasteTags: string[]
-  pairingTags: string[]
-  alcohol: boolean
-  available: boolean
-}
-
-export interface GuestProfile {
-  budget: number
-  tastes: string[]
-  allergies: string[]
-  restrictions: string[]
-  adult: boolean
-  optOut: boolean
-}
-
-export interface RecommendationItem {
-  id: string
-  reasons: string[]
-  score: number
-}
-
-export interface ExcludedItem {
-  id: string
-  reason: string
-}
-
-export interface MenuResponse {
-  version: number
-  updatedAt: string
-  items: MenuItem[]
-}
-
-export interface RecommendationResult {
-  version: number
-  items: RecommendationItem[]
-  excluded: ExcludedItem[]
-  noMatch: boolean
-  noMatchReason?: string
-}
-
-export interface RecommendationRequest {
-  tableId: string
-  profile: GuestProfile
-  stage: Stage
-  selectedMainId?: string
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
+export type { GuestProfile } from '../../../shared/types'
+export async function api<T>(
+  path: string,
+  token = '',
+  body?: unknown,
+  method = body ? 'POST' : 'GET',
+): Promise<T> {
+  const res = await fetch('/api/' + path, {
+    method,
     headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
+    body: JSON.stringify(body),
   })
-
-  if (!response.ok) {
-    let message = `Ошибка запроса (${response.status})`
-    try {
-      const data = (await response.json()) as { error?: string }
-      if (data.error) message = data.error
-    } catch {
-      // Ответ не JSON — оставляем общий текст ошибки.
-    }
-    throw new Error(message)
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw Object.assign(new Error(error.error || 'Сервер недоступен'), { status: res.status })
   }
-
-  return (await response.json()) as T
+  return res.json()
 }
-
-export function fetchMenu(tableId: string): Promise<MenuResponse> {
-  return request<MenuResponse>(
-    `/api/menu?tableId=${encodeURIComponent(tableId)}`,
-  )
-}
-
-export function fetchRecommendations(
-  payload: RecommendationRequest,
-): Promise<RecommendationResult> {
-  return request<RecommendationResult>('/api/recommend', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
+export const money = (n: number) => n.toLocaleString('ru-RU') + ' ₽'

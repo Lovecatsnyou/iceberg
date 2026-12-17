@@ -35,6 +35,7 @@ const RESTRICTION_OPTIONS = [
   'без глютена',
   'без лактозы',
   'без алкоголя',
+  'другое ограничение',
 ]
 
 interface Props {
@@ -79,8 +80,8 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
       noValidate
     >
       <div className="guest-form-head">
-        <h2>Как вас обслужить?</h2>
-        <p>Подберём 1–3 дополнения к заказу. Предпочтения можно изменить.</p>
+        <h2>Ваши предпочтения</h2>
+        <p>Подберём дополнения по вашему вкусу.</p>
       </div>
 
       <label className="guest-field">
@@ -117,6 +118,7 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
 
       <fieldset className="guest-fieldset">
         <legend>Аллергии</legend>
+        <small>Если аллергена нет в списке, выберите «другое ограничение» и уточните состав у официанта.</small>
         <div className="guest-chips">
           {ALLERGY_OPTIONS.map((value) => (
             <button
@@ -179,7 +181,7 @@ export function GuestProfileForm({ initialProfile, onSubmit }: Props) {
 
       {optOut && (
         <p className="guest-hint">
-          Советы будут скрыты, но меню и заказ останутся доступны.
+          Можно завершить визит без дополнений.
         </p>
       )}
 

@@ -1,518 +1,339 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import {
-  fetchMenu,
-  fetchRecommendations,
-  type MenuResponse,
-  type MenuItem,
-  type GuestProfile,
-  type RecommendationResult,
-  type Stage,
-} from '../lib/guestApi'
 import { GuestProfileForm } from '../components/GuestProfileForm'
-import { GuestRecommendationCard } from '../components/GuestRecommendationCard'
+import Photo from '../components/Photo'
+import { api, money } from '../lib/guestApi'
+import { stages, labels, statuses, total, type Visit, type Line } from '../../../shared/visit'
+import type { MenuItem, GuestProfile, ScoredItem } from '../../../shared/types'
 import './Guest.css'
 
-const DEFAULT_PROFILE: GuestProfile = {
-  budget: 800,
-  tastes: [],
-  allergies: [],
-  restrictions: [],
-  adult: true,
-  optOut: false,
+type Screen = 'profile' | 'browse' | 'review'
+type Context = { profile: GuestProfile; screen: Screen; step: number; selectedMainId?: string }
+type Result = { visit: Visit; items?: ScoredItem[]; message?: string; version: number }
+const initial: Context = {
+  profile: { tastes: [], restrictions: [], allergies: [], optOut: false, adult: false, budget: 800 },
+  screen: 'profile',
+  step: 0,
 }
-
-const STAGE_META: Record<
-  Stage,
-  { step: string; title: string; next?: string }
-> = {
-  before_order: {
-    step: 'Шаг 1 из 3',
-    title: 'До заказа',
-    next: 'К основному блюду',
-  },
-  after_main: {
-    step: 'Шаг 2 из 3',
-    title: 'После основного',
-    next: 'К десерту',
-  },
-  before_dessert: {
-    step: 'Шаг 3 из 3',
-    title: 'Перед десертом',
-  },
-}
-
 export default function Guest() {
-  const { tableId = '12' } = useParams()
-
-  const [profile, setProfile] = useState<GuestProfile>(DEFAULT_PROFILE)
-  const [profileConfirmed, setProfileConfirmed] = useState(false)
-  const [stage, setStage] = useState<Stage>('before_order')
-  const [selectedMainId, setSelectedMainId] = useState<string | null>(null)
-
-  const [menu, setMenu] = useState<MenuResponse | null>(null)
-  const [menuLoading, setMenuLoading] = useState(true)
-  const [menuError, setMenuError] = useState<string | null>(null)
-
-  const [recommendation, setRecommendation] =
-    useState<RecommendationResult | null>(null)
-  const [recommendationLoading, setRecommendationLoading] = useState(false)
-  const [recommendationError, setRecommendationError] = useState<string | null>(
-    null,
+  const { tableId: table } = useParams()
+  const key = 'ice:' + table
+  const [ctx, setCtx] = useState<Context>(
+    () => JSON.parse(sessionStorage.getItem(key + '!') || 'null') || initial,
   )
-  const [selectionError, setSelectionError] = useState<string | null>(null)
-  const [menuNotice, setMenuNotice] = useState<string | null>(null)
-  const [retryTick, setRetryTick] = useState(0)
-
-  const menuVersionRef = useRef<number | null>(null)
-  const recommendationRequestRef = useRef(0)
-
-  // Первичная загрузка меню и ручной повтор после ошибки.
+  const [visit, setVisit] = useState<Visit>()
+  const [menu, setMenu] = useState<MenuItem[]>([])
+  const [result, setResult] = useState<Result>()
+  const [error, setError] = useState('')
+  const [offline, network] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { step, profile, screen, selectedMainId } = ctx
+  const stage = stages[step]
+  const token = () => sessionStorage.getItem(key) || ''
+  const ticket = visit?.ticket
+  const closed = !!ticket || visit?.finished
+  function go(update: Partial<Context>) {
+    const next = { ...ctx, ...update }
+    sessionStorage.setItem(key + '!', JSON.stringify(next))
+    setCtx(next)
+    setResult(undefined)
+    setError('')
+    window.scrollTo(0, 0)
+  }
+  function reset() {
+    sessionStorage.removeItem(key)
+    sessionStorage.removeItem(key + '!')
+    location.reload()
+  }
   useEffect(() => {
-    let cancelled = false
-    setMenuLoading(true)
-    setMenuError(null)
-
-    fetchMenu(tableId)
-      .then((nextMenu) => {
-        if (cancelled) return
-        menuVersionRef.current = nextMenu.version
-        setMenu(nextMenu)
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return
-        setMenuError(
-          error instanceof Error
-            ? error.message
-            : 'Не удалось загрузить меню',
-        )
-      })
-      .finally(() => {
-        if (!cancelled) setMenuLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [tableId, retryTick])
-
-  // Опрос версии меню: если администратор изменил наличие или правила,
-  // обновляем меню, а эффект ниже пересчитывает рекомендации.
-  useEffect(() => {
-    if (!menu) return
-
-    let cancelled = false
-    const intervalId = window.setInterval(() => {
-      fetchMenu(tableId)
-        .then((nextMenu) => {
-          if (cancelled) return
-          if (nextMenu.version !== menuVersionRef.current) {
-            menuVersionRef.current = nextMenu.version
-            setMenu(nextMenu)
-            setMenuNotice('Меню обновилось — рекомендации пересчитаны.')
+    let alive = true
+    async function sync() {
+      try {
+        let v: Visit
+        if (!token()) {
+          const start = await api<{ token: string; visit: Visit }>('visits', '', { table })
+          if (!alive) return
+          sessionStorage.setItem(key, start.token)
+          v = start.visit
+        } else v = await api<Visit>('visit', token())
+        if (!alive) return
+        setVisit(v)
+        network('')
+        if (v.ticket || v.finished) {
+          sessionStorage.removeItem(key + '!')
+          setError('')
+          return
+        }
+        const data = await api<{ items: MenuItem[]; version: number }>('menu')
+        if (!alive) return
+        setMenu(data.items)
+        if (
+          screen === 'browse' &&
+          (!result || result.version !== data.version || result.visit.revision !== v.revision)
+        ) {
+          const next = await api<Result>('visit', token(), {
+            profile,
+            stage,
+            selectedMainId,
+            action: 'show',
+            revision: v.revision,
+          })
+          if (alive) {
+            setResult(next)
+            setVisit(next.visit)
           }
-        })
-        .catch(() => {
-          // Тихо пропускаем ошибку опроса: следующая попытка через 2,5 с.
-        })
-    }, 2500)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(intervalId)
-    }
-  }, [menu, tableId])
-
-  useEffect(() => {
-    if (!menuNotice) return
-    const timeoutId = window.setTimeout(() => setMenuNotice(null), 4000)
-    return () => window.clearTimeout(timeoutId)
-  }, [menuNotice])
-
-  // Запрос рекомендаций на выбранный этап.
-  useEffect(() => {
-    if (!profileConfirmed || !menu || profile.optOut) {
-      setRecommendation(null)
-      setRecommendationLoading(false)
-      setRecommendationError(null)
-      return
-    }
-
-    let cancelled = false
-    const requestId = ++recommendationRequestRef.current
-    setRecommendationLoading(true)
-    setRecommendationError(null)
-
-    const payload = {
-      tableId,
-      profile,
-      stage,
-      ...(stage === 'after_main' && selectedMainId
-        ? { selectedMainId }
-        : {}),
-    }
-
-    fetchRecommendations(payload)
-      .then((nextRecommendation) => {
-        if (cancelled || requestId !== recommendationRequestRef.current) return
-        setRecommendation(nextRecommendation)
-      })
-      .catch((error: unknown) => {
-        if (cancelled || requestId !== recommendationRequestRef.current) return
-        setRecommendation(null)
-        setRecommendationError(
-          error instanceof Error
-            ? error.message
-            : 'Не удалось подобрать рекомендации',
-        )
-      })
-      .finally(() => {
-        if (cancelled || requestId !== recommendationRequestRef.current) return
-        setRecommendationLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    profileConfirmed,
-    menu,
-    profile,
-    stage,
-    selectedMainId,
-    tableId,
-    retryTick,
-  ])
-
-  const mains = useMemo(
-    () =>
-      (menu?.items ?? []).filter(
-        (item) => item.category === 'main' && item.available,
-      ),
-    [menu],
-  )
-
-  const menuById = useMemo(() => {
-    const map = new Map<string, MenuItem>()
-    for (const item of menu?.items ?? []) map.set(item.id, item)
-    return map
-  }, [menu])
-
-  const selectedMain = selectedMainId
-    ? menuById.get(selectedMainId)
-    : undefined
-
-  const isOutdated = Boolean(
-    recommendation && menu && recommendation.version !== menu.version,
-  )
-
-  function handleProfileSubmit(nextProfile: GuestProfile) {
-    setProfile(nextProfile)
-    setProfileConfirmed(true)
-    setStage('before_order')
-    setSelectedMainId(null)
-    setRecommendation(null)
-    setRecommendationError(null)
-    setSelectionError(null)
-    setMenuNotice(null)
-  }
-
-  function handleEditProfile() {
-    setProfileConfirmed(false)
-  }
-
-  function toggleOptOut() {
-    setProfile((current) => ({ ...current, optOut: !current.optOut }))
-    setSelectionError(null)
-  }
-
-  function goNext() {
-    if (stage === 'before_order') {
-      if (!selectedMainId) {
-        setSelectionError('Сначала выберите основное блюдо')
-        return
+        }
+      } catch (e) {
+        if (alive) network((e as Error).message)
+      } finally {
+        if (alive) timer = window.setTimeout(sync, 3500)
       }
-      setSelectionError(null)
-      setStage('after_main')
-      return
     }
-
-    if (stage === 'after_main') {
-      setStage('before_dessert')
+    let timer = window.setTimeout(sync, 0)
+    if (busy || visit?.finished || ticket?.status === 'done' || ticket?.status === 'rejected')
+      clearTimeout(timer)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [ctx, busy, result, visit?.finished, ticket?.status])
+  async function change(action: string, id?: string, qty?: number) {
+    if (!visit || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const res = await api<Result>('visit', token(), {
+        action,
+        id,
+        qty,
+        revision: visit.revision,
+        profile,
+        stage,
+        selectedMainId,
+      })
+      setVisit(res.visit)
+      setResult(undefined)
+      if (res.visit.ticket || res.visit.finished) {
+        sessionStorage.removeItem(key + '!')
+        window.scrollTo(0, 0)
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
     }
   }
-
-  function goBack() {
-    if (stage === 'after_main') setStage('before_order')
-    if (stage === 'before_dessert') setStage('after_main')
-  }
-
-  function resetFlow() {
-    setStage('before_order')
-    setSelectedMainId(null)
-    setRecommendation(null)
-    setRecommendationError(null)
-    setSelectionError(null)
-  }
-
-  const currentStage = STAGE_META[stage]
-
-  return (
-    <main className="guest-page">
-      <header className="guest-header">
-        <p className="guest-kicker">Своё Шеф · стол {tableId}</p>
-        <h1>Что добавить к заказу?</h1>
-        <p className="guest-subtitle">
-          Подберём 1–3 дополнения с учётом бюджета, вкуса и ограничений.
-        </p>
-      </header>
-
-      {menuNotice && (
-        <div className="guest-notice" role="status">
-          {menuNotice}
-        </div>
-      )}
-
-      {!profileConfirmed ? (
-        <GuestProfileForm
-          initialProfile={profile}
-          onSubmit={handleProfileSubmit}
-        />
-      ) : (
-        <>
-          <section className="guest-card guest-profile-summary">
-            <div className="guest-summary-head">
-              <div>
-                <p className="guest-kicker">Ваши предпочтения</p>
-                <p className="guest-summary-line">
-                  Бюджет: <strong>{profile.budget} ₽</strong> · 18+:{' '}
-                  {profile.adult ? 'подтверждено' : 'не подтверждено'}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="guest-link"
-                onClick={handleEditProfile}
-              >
-                Изменить
-              </button>
-            </div>
-            {profile.tastes.length > 0 && (
-              <p className="guest-hint">
-                Вкусы: {profile.tastes.join(', ')}
-              </p>
-            )}
-            {profile.allergies.length > 0 && (
-              <p className="guest-hint">
-                Аллергии: {profile.allergies.join(', ')}
-              </p>
-            )}
-            {profile.restrictions.length > 0 && (
-              <p className="guest-hint">
-                Ограничения: {profile.restrictions.join(', ')}
-              </p>
-            )}
-          </section>
-
-          <section className="guest-card guest-stage">
-            <div className="guest-stage-head">
-              <div>
-                <p className="guest-kicker">{currentStage.step}</p>
-                <h2>{currentStage.title}</h2>
-              </div>
-              <button
-                type="button"
-                className="guest-link"
-                onClick={toggleOptOut}
-              >
-                {profile.optOut ? 'Включить советы' : 'Не давать советы'}
-              </button>
-            </div>
-
-            {menuLoading && !menu && (
-              <p className="guest-hint">Загружаем меню…</p>
-            )}
-
-            {menuError && !menu && (
-              <div className="guest-error-box">
-                <p>{menuError}</p>
-                <button
-                  type="button"
-                  className="guest-secondary"
-                  onClick={() => setRetryTick((value) => value + 1)}
-                >
-                  Повторить
+  const lines = visit?.lines || []
+  const sum = money(total(lines))
+  const review = screen === 'review' || closed
+  const main = menu.find((i) => i.id === selectedMainId)
+  function row(l: Line) {
+    const item = menu.find((i) => i.id === l.id)
+    return (
+      <article className="line" key={l.id}>
+        <Photo id={l.id} />
+        <div>
+          <strong>{l.name}</strong>
+          <p>
+            {l.qty} × {money(l.price)} · {money(l.qty * l.price)}
+          </p>
+          {!closed && (
+            <>
+              {(!item?.available || item.price !== l.price) && (
+                <small role="alert">Проверьте наличие и цену</small>
+              )}
+              <div className="counter">
+                <button aria-label="Уменьшить" onClick={() => change('set', l.id, l.qty - 1)}>
+                  −
                 </button>
+                {l.qty}
+                <button
+                  aria-label="Увеличить"
+                  disabled={l.qty >= 20}
+                  onClick={() => change('set', l.id, l.qty + 1)}
+                >
+                  +
+                </button>
+                <button onClick={() => change('set', l.id, 0)}>Убрать</button>
               </div>
-            )}
-
-            {menu && (
-              <>
-                {profile.optOut ? (
-                  <div className="guest-optout-box">
-                    <h3>Советы отключены</h3>
-                    <p>
-                      Меню и заказ по-прежнему доступны. Включить советы можно
-                      кнопкой выше или в настройках предпочтений.
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    {isOutdated && (
-                      <p className="guest-hint">
-                        Меню изменилось — обновляем рекомендации…
-                      </p>
-                    )}
-
-                    {recommendationLoading && !recommendation && (
-                      <p className="guest-hint">Подбираем…</p>
-                    )}
-
-                    {recommendationError && (
-                      <div className="guest-error-box">
-                        <p>{recommendationError}</p>
-                        <button
-                          type="button"
-                          className="guest-secondary"
-                          onClick={() =>
-                            setRetryTick((value) => value + 1)
-                          }
-                        >
-                          Повторить
-                        </button>
-                      </div>
-                    )}
-
-                    {recommendation && (
-                      <>
-                        {recommendation.noMatch ? (
-                          <div className="guest-empty">
-                            <h3>Не нашёл подходящих дополнений</h3>
-                            <p>
-                              {recommendation.noMatchReason ??
-                                'Попробуйте изменить бюджет или предпочтения.'}
-                            </p>
-                            <button
-                              type="button"
-                              className="guest-secondary"
-                              onClick={handleEditProfile}
-                            >
-                              Изменить предпочтения
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="guest-cards">
-                            {recommendation.items.map((entry) => (
-                              <GuestRecommendationCard
-                                key={entry.id}
-                                itemId={entry.id}
-                                item={menuById.get(entry.id)}
-                                reasons={entry.reasons}
-                              />
-                            ))}
-                          </div>
-                        )}
-
-                        {recommendation.excluded.length > 0 && (
-                          <details className="guest-why">
-                            <summary>Почему так подобрано?</summary>
-                            <p className="guest-hint">
-                              Позиции, которые не прошли проверки:
-                            </p>
-                            <ul className="guest-excluded-list">
-                              {recommendation.excluded.map((entry) => (
-                                <li key={entry.id}>
-                                  <strong>
-                                    {menuById.get(entry.id)?.name ?? entry.id}
-                                  </strong>{' '}
-                                  — {entry.reason}
-                                </li>
-                              ))}
-                            </ul>
-                          </details>
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
-
-                {stage === 'before_order' && (
-                  <section className="guest-main-picker">
-                    <h3>Выберите основное блюдо</h3>
-                    {mains.length === 0 ? (
-                      <p className="guest-hint">
-                        Сейчас нет доступных основных блюд.
-                      </p>
-                    ) : (
-                      <div className="guest-main-list">
-                        {mains.map((main) => (
-                          <button
-                            key={main.id}
-                            type="button"
-                            className={
-                              selectedMainId === main.id
-                                ? 'guest-main is-selected'
-                                : 'guest-main'
-                            }
-                            aria-pressed={selectedMainId === main.id}
-                            onClick={() => {
-                              setSelectedMainId(main.id)
-                              setSelectionError(null)
-                            }}
-                          >
-                            <span>{main.name}</span>
-                            <span>{main.price} ₽</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {selectionError && (
-                      <p className="guest-error" role="alert">
-                        {selectionError}
-                      </p>
-                    )}
-                  </section>
-                )}
-
-                {stage !== 'before_order' && selectedMain && (
-                  <p className="guest-selected-main">
-                    Основное блюдо: <strong>{selectedMain.name}</strong>
-                    {!selectedMain.available && ' — сейчас нет в наличии'}
-                  </p>
-                )}
-
-                <div className="guest-actions">
-                  {stage !== 'before_order' && (
-                    <button
-                      type="button"
-                      className="guest-secondary"
-                      onClick={goBack}
-                    >
-                      Назад
-                    </button>
-                  )}
-                  {stage === 'before_dessert' ? (
-                    <button
-                      type="button"
-                      className="guest-secondary"
-                      onClick={resetFlow}
-                    >
-                      Начать заново
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="guest-primary"
-                      onClick={goNext}
-                    >
-                      {currentStage.next}
-                    </button>
-                  )}
+            </>
+          )}
+        </div>
+      </article>
+    )
+  }
+  return (
+    <main className="guest">
+      <header>
+        <b className="brand">Своё Шеф</b>
+        <span>Стол № {table}</span>
+      </header>
+      {(error || offline) && (
+        <aside role="alert">
+          {error || offline} <button onClick={() => location.reload()}>Обновить</button>
+          {offline === 'Сессия не найдена' && <button onClick={reset}>Новый визит</button>}
+        </aside>
+      )}
+      {!visit ? (
+        <p>Открываем меню…</p>
+      ) : (
+        <fieldset disabled={busy || !!offline} className="flow">
+          {visit.finished ? (
+            <>
+              <h1>Спасибо за визит!</h1>
+              <p>Вы завершили подбор без дополнений.</p>
+              <button onClick={reset}>Новый визит</button>
+            </>
+          ) : review ? (
+            <section>
+              <h1>Ваш выбор</h1>
+              {ticket ? (
+                <div className="notice" role="status">
+                  <small>Заявка · {statuses[ticket.status]}</small>
+                  <h2>
+                    {
+                      {
+                        new: 'Ждём ответа официанта',
+                        accepted: 'Официант подтвердил выбор',
+                        done: 'Заявка выполнена',
+                        rejected: 'Заявка отклонена',
+                      }[ticket.status]
+                    }
+                  </h2>
+                  {ticket.reason}
                 </div>
-              </>
-            )}
-          </section>
-        </>
+              ) : (
+                <button onClick={() => go({ screen: profile.optOut ? 'profile' : 'browse' })}>
+                  ← Вернуться
+                </button>
+              )}
+              {(visit.main || main) && <p>Основное блюдо · {visit.main || main?.name}</p>}
+              {lines.map(row)}
+              {lines.length ? (
+                <>
+                  <h2 className="spread">
+                    Дополнения <span>{sum}</span>
+                  </h2>
+                  {!ticket && (
+                    <button className="primary" onClick={() => change('send')}>
+                      Передать официанту
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>Вы пока ничего не выбрали.</p>
+                  <button className="primary" onClick={() => change('finish')}>
+                    Завершить без дополнений
+                  </button>
+                </>
+              )}
+              {ticket && ['done', 'rejected'].includes(ticket.status) && (
+                <button onClick={reset}>Новый визит</button>
+              )}
+            </section>
+          ) : screen === 'profile' ? (
+            <div className="welcome">
+              <div className="cover">
+                <Photo id="bruschetta" />
+                <Photo id="salad" />
+                <Photo id="fondant" />
+              </div>
+              <GuestProfileForm
+                initialProfile={profile}
+                onSubmit={(p) => go({ profile: p, screen: p.optOut ? 'review' : 'browse' })}
+              />
+            </div>
+          ) : (
+            <>
+              <nav>
+                {stages.map((s, i) => (
+                  <button
+                    key={s}
+                    aria-current={step === i ? 'step' : undefined}
+                    onClick={() => go({ step: i })}
+                  >
+                    0{i + 1} {labels[s]}
+                  </button>
+                ))}
+              </nav>
+              <div className="spread">
+                <h1>{labels[stage]}</h1>
+                <button onClick={() => go({ screen: 'profile' })}>Настроить</button>
+              </div>
+              {step === 1 && (
+                <select
+                  aria-label="Основное блюдо"
+                  value={selectedMainId || ''}
+                  onChange={(e) => go({ selectedMainId: e.target.value || undefined })}
+                >
+                  <option value="">Выберите основное блюдо</option>
+                  {menu
+                    .filter((i) => i.category === 'main' && i.available)
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+              {!result ? (
+                <p>Подбираем…</p>
+              ) : result.items?.length ? (
+                <div className="offers">
+                  {result.items.map((s) => {
+                    const i = menu.find((m) => m.id === s.id)
+                    return (
+                      i && (
+                        <article key={s.id}>
+                          <Photo id={i.id} />
+                          <div>
+                            <h2>{i.name}</h2>
+                            <strong>{money(i.price)}</strong>
+                            <p>{s.reasons[0]}</p>
+                            <details>
+                              <summary>Состав и подбор</summary>
+                              <p>{i.ingredients.join(', ')}</p>
+                              {!i.allergensVerified && <b>Состав не подтверждён</b>}
+                              <p>{s.reasons.join(' · ')}</p>
+                            </details>
+                            <div className="actions">
+                              <button className="primary" onClick={() => change('set', i.id, 1)}>
+                                Добавить
+                              </button>
+                              <button onClick={() => change('skip', i.id)}>Пропустить</button>
+                            </div>
+                          </div>
+                        </article>
+                      )
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="notice">{result.message}</p>
+              )}
+              <button
+                className="next"
+                onClick={() => go(step === 2 ? { screen: 'review' } : { step: step + 1 })}
+              >
+                {step === 2 ? 'К итогу' : 'Пропустить этап'} →
+              </button>
+              {!!lines.length && (
+                <section>
+                  <h2>В выборе</h2>
+                  {lines.map(row)}
+                </section>
+              )}
+            </>
+          )}
+          {!review && screen === 'browse' && (
+            <footer>
+              <button className="primary spread" onClick={() => go({ screen: 'review' })}>
+                Ваш выбор · {lines.reduce((n, l) => n + l.qty, 0)} <span>{sum} →</span>
+              </button>
+            </footer>
+          )}
+        </fieldset>
       )}
     </main>
   )

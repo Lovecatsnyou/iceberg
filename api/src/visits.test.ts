@@ -1,0 +1,115 @@
+import { beforeEach, afterEach, test, expect, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildApp } from './app'
+import menu from '../../data/menu.json'
+import type { MenuItem } from './store'
+let app: ReturnType<typeof buildApp>,
+  dir: string,
+  database: string,
+  guest: string,
+  admin: string,
+  waiter: string,
+  id: string
+const profile = { adult: false, optOut: false, tastes: [], allergies: [], restrictions: [], budget: 900 }
+async function call(path: string, key = '', payload?: object, status = 200, patch = false) {
+  const res = await app.inject({
+    url: '/api/' + path,
+    method: patch ? 'PATCH' : payload ? 'POST' : 'GET',
+    headers: { authorization: 'Bearer ' + key },
+    payload,
+  })
+  expect(res.statusCode, res.body).toBe(status)
+  return res.json()
+}
+const act = (action: string, revision = 0, extra = {}, status = 200) =>
+  call('visit', guest, { stage: 'before_order', profile, action, revision, ...extra }, status)
+const login = async (role: string) => (await call('login', '', { role, password: role })).token
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'ice-'))
+  database = join(dir, 'db')
+  vi.stubEnv('ADMIN_PASSWORD', 'admin')
+  vi.stubEnv('WAITER_PASSWORD', 'waiter')
+  app = buildApp({ database })
+  admin = await login('admin')
+  waiter = await login('waiter')
+  guest = (await call('visits', '', { table: '12' })).token
+  id = (await act('show')).items[0].id
+})
+afterEach(async () => {
+  await app.close()
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive: true })
+})
+const add = () => act('set', 0, { id, qty: 2 })
+test('выбор, количество, удаление и завершение', async () => {
+  expect((await add()).visit.lines[0].qty).toBe(2)
+  expect((await act('show', 1)).items.map((i: any) => i.id)).not.toContain(id)
+  await act('set', 1, { id, qty: 0 })
+  expect((await act('finish', 2)).visit.finished).toBe(true)
+  expect(await call('waiter/orders', waiter)).toHaveLength(0)
+})
+test('пропуск, уникальные показы и неизвестные ограничения', async () => {
+  await act('skip', 0, { id })
+  expect((await act('show', 1)).items.map((i: any) => i.id)).not.toContain(id)
+  for (const field of ['allergies', 'restrictions'])
+    expect((await act('show', 1, { profile: { ...profile, [field]: ['киви'] } })).items).toEqual([])
+  expect((await call('admin/analytics', admin)).skipped).toBe(1)
+})
+test('стоп-лист, правила и черновик после рестарта', async () => {
+  await add()
+  await call('admin/menu/' + id, admin, { available: false }, 200, true)
+  await call('admin/rules', admin, { allowAlcohol: false }, 200, true)
+  await app.close()
+  app = buildApp({ database })
+  expect((await call('visit', guest)).lines[0].id).toBe(id)
+  expect((await call('admin/state', await login('admin'))).rules.allowAlcohol).toBe(false)
+  await act('send', 1, {}, 409)
+})
+test('цена и ограничения проверяются заново', async () => {
+  await add()
+  await act('send', 1, { profile: { ...profile, restrictions: ['киви'] } }, 409)
+  await app.close()
+  app = buildApp({
+    database,
+    items: menu.map((i) => (i.id === id ? { ...i, price: i.price + 1 } : i)) as MenuItem[],
+  })
+  await act('send', 1, {}, 409)
+})
+test('повтор, подтверждение, аналитика', async () => {
+  const price = (await add()).visit.lines[0].price
+  const t = (await act('send', 1, { price: 1, status: 'done' })).visit.ticket
+  expect(t.status).toBe('new')
+  expect((await act('send', 1)).visit.ticket.id).toBe(t.id)
+  expect(await call('waiter/orders', waiter)).toHaveLength(1)
+  expect((await call('admin/analytics', admin)).amount).toBe(0)
+  for (const status of ['accepted', 'done']) {
+    await call('waiter/orders/' + t.id, waiter, { status }, 200, true)
+    expect((await call('visit', guest)).ticket.status).toBe(status)
+  }
+  expect(await call('admin/analytics?days=1', admin)).toMatchObject({
+    sessions: 1,
+    added: 1,
+    amount: 2 * price,
+    confirmed: 1,
+  })
+})
+test('отказ требует причину', async () => {
+  await add()
+  const path = 'waiter/orders/' + (await act('send', 1)).visit.ticket.id
+  await call(path, waiter, { status: 'rejected' }, 400, true)
+  await call(path, waiter, { status: 'rejected', reason: 'Нет' }, 200, true)
+  expect((await call('visit', guest)).ticket.reason).toBe('Нет')
+})
+test('изоляция ролей и гостей одного стола', async () => {
+  await add()
+  await act('send', 1)
+  const other = (await call('visits', '', { table: '12' })).token
+  expect((await call('visit', other)).ticket).toBeUndefined()
+  await call('admin/state', waiter, undefined, 403)
+  await call('admin/state', '', undefined, 401)
+  await call('waiter/orders', guest, undefined, 401)
+  await call('login', '', { role: 'admin', password: 'wrong' }, 401)
+  await call('visit', admin, undefined, 401)
+})

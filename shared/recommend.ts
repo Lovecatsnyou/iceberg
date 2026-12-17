@@ -407,6 +407,13 @@ export function recommend(input: RecommendInput): RecommendResult {
     return { items: [], excluded: [], noMatch: false }
   }
 
+  const knownRestrictions = ['вегетарианское','веганское','без глютена','без лактозы','без алкоголя','vegan','vegetarian','gluten free','lactose free','no alcohol']
+  const knownAllergies = ['орехи','молоко','лактоза','глютен','рыба','морепродукты','сульфиты','кунжут','яйцо']
+  if (profile.restrictions.some(x=>!knownRestrictions.includes(normalize(x))) ||
+      profile.allergies.some(x=>!knownAllergies.includes(normalize(x)))) {
+    return {items:[], excluded:[], noMatch:true, noMatchReason:'Не можем проверить ограничение. Обратитесь к официанту.'}
+  }
+
   const categories = STAGE_CATEGORIES[stage]
   if (!categories) {
     return {

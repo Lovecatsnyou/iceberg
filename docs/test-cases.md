@@ -203,3 +203,7 @@ npm run api:smoke
 npm run typecheck
 npm run api:typecheck
 ```
+
+## Проверки визита
+
+В api/src/visits.test.ts проверяются изменения выбора, повторная отправка, роли, изоляция гостей, отказ с причиной, неизвестные ограничения, новая цена, стоп-лист, подтверждения и повторное открытие SQLite. В api/scripts/browser.mjs проверяется production-сборка в Chromium на 390×844 и 1440×844. Команды приведены в [README](../README.md).
